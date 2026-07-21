@@ -1,0 +1,146 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    logback-spring.xml (Phase 11 base; follow-up #4 JSON extension)
+
+    Owns the log encoder for the app. Two shapes:
+
+    - PATTERN (human-readable): active under `local` and `test` profiles
+      and as the safe fallback if no profile is bound. Same shape as
+      the Phase 11 config carried forward — `%redacted` PII scrub,
+      `[correlationId]` MDC token, timestamp / thread / level.
+
+    - JSON (structured, ELK/Loki-ready): active under `sandbox` and
+      `live`. Uses LogstashEncoder with:
+        * The Phase 11 `%redacted` converter applied to the message so
+          BVN/NIN/phones/accounts still get scrubbed on the JSON path.
+          This is the same PiiRedactingConverter as the pattern side —
+          swapping to raw %msg would leak PII to log ingestion.
+        * `application=esusu-backend` and `environment=<profile>` as
+          top-level custom fields (matching the Micrometer tag pair on
+          the metrics side — dashboards can slice logs by env the same
+          way).
+        * `correlationId` promoted from MDC to a top-level JSON field
+          (`includeMdcKeyName correlationId`) rather than a nested
+          object, so log queries can filter on it directly.
+
+    The `%redacted` conversionRule is declared once at the top so both
+    encoders see it — Logback registers conversion rules per-config, not
+    per-encoder, so ordering only matters relative to the appenders.
+-->
+<configuration>
+
+    <!-- ==========================================================
+         Registered converters
+         ========================================================== -->
+
+    <!-- Phase 11: PII scrub. MUST be preserved across both encoder
+         paths — dropping it means BVN/NIN/phone/account numbers land
+         in logs raw. Applied on the pattern encoder as %redacted; on
+         the JSON path via ShortenedThrowableConverter + a custom
+         message pattern (see the LogstashEncoder <pattern> below). -->
+    <conversionRule conversionWord="redacted"
+                    class="com.esusu.backend.common.logging.PiiRedactingConverter"/>
+
+    <!-- Pull the active profile from Spring so we can stamp it into
+         the JSON custom fields at Logback-config-parse time. If more
+         than one profile is active, Spring joins them with commas —
+         acceptable in the log field. Defaults to "unknown" if unset,
+         which will only surface in test contexts that predate profile
+         resolution. -->
+    <springProperty scope="context" name="ACTIVE_PROFILE"
+                    source="spring.profiles.active" defaultValue="unknown"/>
+
+    <!-- ==========================================================
+         Pattern (human) encoder — for local, test, and the safe default
+         ========================================================== -->
+
+    <property name="LOG_PATTERN"
+              value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{correlationId:-}] %logger{36} - %redacted%n"/>
+
+    <appender name="CONSOLE_PATTERN" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder>
+            <pattern>${LOG_PATTERN}</pattern>
+        </encoder>
+    </appender>
+
+    <!-- ==========================================================
+         JSON (structured) encoder — for sandbox, live
+         ==========================================================
+         The `message` field runs through %redacted so PII scrub applies
+         on the JSON path too. `correlationId` is promoted to a
+         top-level JSON field via includeMdcKeyName so log queries can
+         filter on it without unwrapping a nested object. -->
+
+    <appender name="CONSOLE_JSON" class="ch.qos.logback.core.ConsoleAppender">
+        <encoder class="net.logstash.logback.encoder.LogstashEncoder">
+            <!-- Custom fields: dashboard slicing keys, matching the
+                 Micrometer tag pair applied in application.yml so metrics
+                 and logs can be joined by (application, environment).
+                 ACTIVE_PROFILE resolves from spring.profiles.active via
+                 the <springProperty> declared above. -->
+            <customFields>{"application":"esusu-backend","environment":"${ACTIVE_PROFILE}"}</customFields>
+            <fieldNames>
+                <!-- Promote MDC correlationId to a top-level `correlationId`
+                     field rather than a nested {"mdc":{...}} object. -->
+                <mdc>[ignore]</mdc>
+            </fieldNames>
+            <!-- Include only the correlationId MDC key at top level —
+                 other MDC entries (if any) stay ignored to keep the
+                 top-level object bounded. -->
+            <includeMdcKeyName>correlationId</includeMdcKeyName>
+
+            <!-- Route the message through the PII-scrub converter.
+                 %redacted is the SLF4J-formatted, PII-scrubbed message —
+                 the same shape the pattern encoder writes, but placed
+                 inside the JSON `message` field. -->
+            <messagePattern>%redacted</messagePattern>
+
+            <!-- Set a hard cap on stack trace length so a runaway
+                 exception can't blow the log line size. LogstashEncoder
+                 supports this via ShortenedThrowableConverter. -->
+            <throwableConverter class="net.logstash.logback.stacktrace.ShortenedThrowableConverter">
+                <maxDepthPerThrowable>30</maxDepthPerThrowable>
+                <maxLength>8192</maxLength>
+                <shortenedClassNameLength>36</shortenedClassNameLength>
+                <rootCauseFirst>true</rootCauseFirst>
+            </throwableConverter>
+        </encoder>
+    </appender>
+
+    <!-- ==========================================================
+         Profile-conditional root wiring
+         ==========================================================
+         Spring's <springProfile> reads the active profiles from Spring
+         Environment (populated before Logback fully initializes for
+         Spring Boot apps, hence the `logback-spring.xml` filename). -->
+
+    <springProfile name="sandbox,live">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE_JSON"/>
+        </root>
+    </springProfile>
+
+    <springProfile name="local,test,default">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE_PATTERN"/>
+        </root>
+    </springProfile>
+
+    <!-- Fallback for the null / no-profile case — same pattern encoder
+         as local. Never removed even if <springProfile> is set above,
+         because Logback's <root> resolution takes the FIRST matching
+         <springProfile> block, and if none match (edge case: no active
+         profile at all), the JVM logs nothing until we point it at an
+         appender. -->
+    <springProfile name="!sandbox &amp; !live &amp; !local &amp; !test">
+        <root level="INFO">
+            <appender-ref ref="CONSOLE_PATTERN"/>
+        </root>
+    </springProfile>
+
+    <logger name="com.esusu.backend" level="INFO"/>
+    <logger name="org.springframework.web" level="INFO"/>
+    <logger name="org.hibernate" level="WARN"/>
+    <logger name="org.flywaydb" level="INFO"/>
+
+</configuration>

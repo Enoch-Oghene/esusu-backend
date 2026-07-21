@@ -1,0 +1,106 @@
+# =============================================================================
+# Base configuration — shared across all profiles.
+# Environment-specific values (DB URL, Monnify keys, etc.) live in
+# application-<profile>.yml. Secrets are ALWAYS injected via env vars.
+# =============================================================================
+
+spring:
+  application:
+    name: esusu-backend
+  profiles:
+    # Default to 'local' for local dev. Override with SPRING_PROFILES_ACTIVE
+    # in every non-local environment.
+    active: ${SPRING_PROFILES_ACTIVE:local}
+  jpa:
+    # Never let Hibernate touch schema in any environment. Flyway is source of truth.
+    hibernate:
+      ddl-auto: validate
+      naming:
+        # camelCase Java properties → snake_case DB columns. Explicit so
+        # entity/migration column names stay in lockstep.
+        physical-strategy: org.hibernate.boot.model.naming.CamelCaseToUnderscoresNamingStrategy
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+    validate-on-migrate: true
+
+  # Redis — used from Phase 2 for the Monnify token cache (§2), later phases
+  # for idempotency keys and rate-limit counters. Defaults match docker-compose
+  # (host port 6390); override via REDIS_HOST / REDIS_PORT env vars.
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6390}
+      timeout: 2s
+
+# =============================================================================
+# Esusu app config — bindings that are shared across every runtime profile.
+# Individual profile YAMLs (sandbox, live) override the JWT secret with
+# environment-appropriate values. Live has NO default — @NotBlank forces
+# JWT_SECRET to be supplied via env var.
+# =============================================================================
+esusu:
+  jwt:
+    secret: ${JWT_SECRET:esusu-local-dev-secret-do-not-use-in-live-0123456789abcdef}
+    access-ttl-seconds: ${JWT_ACCESS_TTL_SECONDS:900}       # 15 minutes
+    refresh-ttl-seconds: ${JWT_REFRESH_TTL_SECONDS:2592000} # 30 days
+    issuer: esusu-backend
+
+server:
+  port: 8080
+  error:
+    include-message: never
+    include-stacktrace: never
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # Phase 13: prometheus + metrics for scraping, info for build/git
+        # metadata. All these endpoints are covered by SecurityConfig's
+        # public-endpoints list up to /actuator/health/**; the wider set
+        # (metrics, prometheus, info) requires authenticated access.
+        include: health, info, metrics, prometheus
+  endpoint:
+    health:
+      # Phase 11 hardening kept details hidden. Ops can still see the
+      # component tree by hitting /actuator/health/db, /health/redis
+      # etc. directly with credentials — Spring's default indicators
+      # respond individually.
+      show-details: never
+      show-components: never
+  health:
+    db:
+      enabled: true
+  # Phase 13: label every metric with the deploy environment so a single
+  # Prometheus/Grafana can slice by env when scraping sandbox + live.
+  metrics:
+    tags:
+      application: esusu-backend
+      environment: ${SPRING_PROFILES_ACTIVE:local}
+  # Phase 13: expose build info (git commit, build timestamp) on /actuator/info
+  # when a git.properties file is present (git-commit-id-maven-plugin adds one
+  # at package time in Phase 13's Dockerfile).
+  info:
+    git:
+      enabled: true
+      mode: full
+    env:
+      enabled: false     # Keep env vars off /info — some may hold secrets
+
+logging:
+  # Pattern lives in logback-spring.xml (Phase 11) so it can inject the
+  # %redacted converter alongside the correlationId MDC token. Log
+  # levels stay here so per-package tuning still works via profile YAML.
+  level:
+    root: INFO
+    com.esusu: INFO
+    org.springframework.web: INFO
+    org.flywaydb: INFO

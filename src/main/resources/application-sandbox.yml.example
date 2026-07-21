@@ -1,0 +1,118 @@
+# =============================================================================
+# SANDBOX profile — for staging environments hitting Monnify sandbox.
+#
+# This file is the COMMITTED EXAMPLE. Copy to application-sandbox.yml
+# (which is .gitignored) and fill in real values, OR supply everything via
+# environment variables — the ${VAR} placeholders below will pick them up.
+#
+# Per §2.0 of the spec: sandbox keys come from the Monnify dashboard at
+#   Developers > API Keys & Contracts.
+# Base URL for sandbox is https://sandbox.monnify.com.
+#
+# Activated from Phase 2 onward:
+#   - MonnifyProperties bound + validated at boot (missing keys = boot failure)
+#   - MonnifyAuthService uses Redis-cached Bearer tokens
+#   - GET /api/v1/diagnostics/monnify-auth confirms end-to-end auth
+# =============================================================================
+
+spring:
+  datasource:
+    # For local sandbox runs against the docker-compose stack, these can point
+    # at the same 5490 host port used by application-local.yml. In a deployed
+    # staging environment, override with real DB_URL / DB_USERNAME / DB_PASSWORD.
+    url: ${DB_URL:jdbc:postgresql://localhost:5490/esusu}
+    username: ${DB_USERNAME:esusu}
+    password: ${DB_PASSWORD:esusu}
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+
+# -------------------------------------------------------------------
+# Monnify config — active from Phase 2. Every value MUST be supplied
+# (via env vars or by copying this file to application-sandbox.yml and
+# filling in real values); @Validated will fail the app at boot if any
+# @NotBlank field is empty.
+# -------------------------------------------------------------------
+monnify:
+  base-url: ${MONNIFY_BASE_URL:https://sandbox.monnify.com}
+  api-key: ${MONNIFY_API_KEY:}
+  secret-key: ${MONNIFY_SECRET_KEY:}
+  contract-code: ${MONNIFY_CONTRACT_CODE:}
+  # Not exercised until Phase 9's webhook handler, but required at bind time
+  # so a missing value surfaces at boot rather than on the first inbound webhook.
+  webhook-secret: ${MONNIFY_WEBHOOK_SECRET:}
+  environment: sandbox
+
+# -------------------------------------------------------------------
+# JWT config — active from Phase 3.
+#
+# The default secret below is intentionally committed for sandbox so
+# smoke tests are self-contained (no extra env var setup). It is
+# NOT a secret — anyone reading the repo can see it. That's fine for
+# sandbox but obviously wrong for live; application-live.yml.example
+# has NO default and requires JWT_SECRET to be set.
+#
+# HS256 requires a >=32-byte / 256-bit key. The default below is 64 chars.
+# -------------------------------------------------------------------
+esusu:
+  jwt:
+    secret: ${JWT_SECRET:esusu-sandbox-dev-secret-do-not-use-in-live-0123456789abcdef}
+    access-ttl-seconds: ${JWT_ACCESS_TTL_SECONDS:900}       # 15 minutes
+    refresh-ttl-seconds: ${JWT_REFRESH_TTL_SECONDS:2592000} # 30 days
+    issuer: esusu-backend
+  # -----------------------------------------------------------------
+  # Webhook retry / dead-letter tuning (Phase 10).
+  # Sandbox uses short backoffs so the smoke test can watch a row cycle
+  # RECEIVED -> FAILED -> retry -> FAILED -> ... -> DEAD_LETTER inside a
+  # single test invocation (~20-30 seconds end-to-end). Production
+  # values live in application-live.yml.example.
+  # -----------------------------------------------------------------
+  webhook:
+    retry:
+      attempt-cap: 3
+      scheduler-interval: PT10S
+      backoffs:
+        - PT2S
+        - PT4S
+        - PT8S
+    # Phase 11: Monnify IP allowlist. Disabled in sandbox so the smoke
+    # test can post from arbitrary IPs. Live turns it on and populates
+    # allowedCidrs with Monnify's confirmed source ranges.
+    monnify:
+      allowlist:
+        enabled: false
+        trust-private-ranges: true
+        allowed-cidrs: []
+
+  # -----------------------------------------------------------------
+  # Phase 11: field-level PII encryption key.
+  # Sandbox ships a fixed 32-byte base64 key so smoke tests are
+  # self-contained (this is NOT a secret — see application-live.yml
+  # for the required env-var pattern).
+  # -----------------------------------------------------------------
+  crypto:
+    key: ${ESUSU_CRYPTO_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+
+  # -----------------------------------------------------------------
+  # Phase 11: rate limiting (Bucket4j + Redis).
+  # Sandbox uses small caps so the smoke test can trip them quickly.
+  # -----------------------------------------------------------------
+  rate-limit:
+    enabled: true
+    webhook:
+      capacity: 30
+      refill-period-seconds: 60
+    auth:
+      capacity: 200          # generous — the smoke test issues many auth calls
+      refill-period-seconds: 60
+    lockout:
+      failures-threshold: 3
+      window-seconds: 300
+      lockout-seconds: 60    # short so the smoke test can wait it out
+
+logging:
+  level:
+    com.esusu: INFO
+    # Uncomment to see full request/response bodies during Monnify debugging:
+    # com.esusu.backend.monnify: DEBUG

@@ -1,0 +1,27 @@
+# =============================================================================
+# TEST profile — active during ./mvnw test runs.
+#
+# Datasource URL is set dynamically by Testcontainers in Phase 12's
+# integration tests. Phase 0's context-loads test uses the placeholder
+# H2-style URL only if no Testcontainers config overrides it, but our
+# ApplicationContext test explicitly avoids requiring a live DB by
+# excluding autoconfig.
+# =============================================================================
+
+spring:
+  datasource:
+    # These are placeholders; Phase 12 integration tests override via @DynamicPropertySource.
+    url: jdbc:postgresql://localhost:5432/esusu_test
+    username: esusu
+    password: esusu
+    driver-class-name: org.postgresql.Driver
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+
+  flyway:
+    enabled: false
+
+logging:
+  level:
+    com.esusu: DEBUG

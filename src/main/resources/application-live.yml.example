@@ -1,0 +1,116 @@
+# =============================================================================
+# LIVE profile — for production, hitting Monnify live API.
+#
+# This file is the COMMITTED EXAMPLE. Copy to application-live.yml
+# (which is .gitignored) and fill in real values, OR supply everything via
+# environment variables.
+#
+# Per §2 cutover checklist:
+#   1. In Monnify dashboard (Developers > API Keys & Contracts), switch
+#      from test API Key/Secret Key to LIVE API Key/Secret Key.
+#   2. Set MONNIFY_BASE_URL=https://api.monnify.com.
+#   3. Confirm disbursement IP whitelisting is done with Monnify
+#      ([email protected]) for this server's static IP — live disbursements
+#      are disabled until this is done.
+#   4. Confirm MFA/OTP handling is wired for PENDING_AUTHORIZATION status.
+#   5. Re-point the Monnify webhook URL to this environment and rotate
+#      MONNIFY_WEBHOOK_SECRET.
+#   6. Run the full sandbox test suite one final time before flipping
+#      SPRING_PROFILES_ACTIVE from 'sandbox' to 'live'.
+#   7. Refresh cached bank list against live Get Banks endpoint.
+# =============================================================================
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 20
+      minimum-idle: 5
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    show-sql: false
+
+# -------------------------------------------------------------------
+# Monnify config — active from Phase 2. All values MUST be provided.
+# @Validated will fail the app at boot if any @NotBlank field is empty.
+# -------------------------------------------------------------------
+monnify:
+  base-url: ${MONNIFY_BASE_URL:https://api.monnify.com}
+  api-key: ${MONNIFY_API_KEY:}
+  secret-key: ${MONNIFY_SECRET_KEY:}
+  contract-code: ${MONNIFY_CONTRACT_CODE:}
+  webhook-secret: ${MONNIFY_WEBHOOK_SECRET:}
+  environment: live
+
+# -------------------------------------------------------------------
+# JWT config — active from Phase 3. NO default secret in live: the
+# @NotBlank constraint fails boot loud if JWT_SECRET is unset.
+# Generate a fresh 64-char base64 value per environment and inject it.
+# -------------------------------------------------------------------
+esusu:
+  jwt:
+    secret: ${JWT_SECRET:}
+    access-ttl-seconds: ${JWT_ACCESS_TTL_SECONDS:900}
+    refresh-ttl-seconds: ${JWT_REFRESH_TTL_SECONDS:2592000}
+    issuer: esusu-backend
+  # -----------------------------------------------------------------
+  # Webhook retry / dead-letter tuning (Phase 10). Production defaults:
+  # up to 5 attempts spread across ~15 hours before dead-lettering, so
+  # a transient outage during business hours is survivable without any
+  # human intervention. Scheduler ticks every 60s to keep load flat.
+  # -----------------------------------------------------------------
+  webhook:
+    retry:
+      attempt-cap: 5
+      scheduler-interval: PT60S
+      backoffs:
+        - PT1M
+        - PT5M
+        - PT30M
+        - PT2H
+        - PT12H
+    # Phase 11: Monnify IP allowlist. LIVE MUST have this on and MUST
+    # populate allowedCidrs with Monnify's confirmed source ranges
+    # (contact [email protected]). trust-private-ranges lets requests from
+    # a TLS-terminating LB pass regardless — real IP validation happens
+    # via X-Forwarded-For which the filter also honours.
+    monnify:
+      allowlist:
+        enabled: ${WEBHOOK_ALLOWLIST_ENABLED:true}
+        trust-private-ranges: ${WEBHOOK_ALLOWLIST_TRUST_PRIVATE:true}
+        allowed-cidrs: ${WEBHOOK_ALLOWLIST_CIDRS:}
+
+  # -----------------------------------------------------------------
+  # Phase 11: field-level PII encryption. LIVE requires ESUSU_CRYPTO_KEY
+  # to be set — @NotBlank + @Validated fails boot loud otherwise.
+  # Generate with:   openssl rand -base64 32
+  # -----------------------------------------------------------------
+  crypto:
+    key: ${ESUSU_CRYPTO_KEY:}
+
+  # -----------------------------------------------------------------
+  # Phase 11: rate limiting. Production caps — generous on the webhook
+  # side (real Monnify traffic is high) and tight on auth to throttle
+  # credential-stuffing bots. Values tunable per environment via env vars.
+  # -----------------------------------------------------------------
+  rate-limit:
+    enabled: true
+    webhook:
+      capacity: ${RATE_LIMIT_WEBHOOK_CAPACITY:600}
+      refill-period-seconds: ${RATE_LIMIT_WEBHOOK_REFILL_SECONDS:60}
+    auth:
+      capacity: ${RATE_LIMIT_AUTH_CAPACITY:20}
+      refill-period-seconds: ${RATE_LIMIT_AUTH_REFILL_SECONDS:60}
+    lockout:
+      failures-threshold: ${LOGIN_LOCKOUT_THRESHOLD:5}
+      window-seconds: ${LOGIN_LOCKOUT_WINDOW_SECONDS:300}
+      lockout-seconds: ${LOGIN_LOCKOUT_DURATION_SECONDS:900}
+
+logging:
+  level:
+    root: WARN
+    com.esusu: INFO

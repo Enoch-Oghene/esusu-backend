@@ -1,0 +1,69 @@
+# =============================================================================
+# TEST-SCOPE sandbox config (Phase 12).
+#
+# Lives under src/test/resources/ so it's only visible on the TEST classpath,
+# NOT in the built jar. Every property here mirrors the defaults inside
+# src/main/resources/application-sandbox.yml.example so that integration tests
+# using @ActiveProfiles("sandbox") boot cleanly from a fresh clone/zip — the
+# real application-sandbox.yml is .gitignored and won't exist in a fresh
+# extraction, so without this file the sandbox profile has NO active YAML on
+# the classpath and every @NotBlank binding fails at boot.
+#
+# None of these values are secrets. The crypto key and JWT secret are the
+# same committed defaults used by the sandbox smoke tests.
+# =============================================================================
+
+spring:
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+  # Note: no datasource URL here — Testcontainers @ServiceConnection wires
+  # the datasource dynamically at test time.
+
+monnify:
+  base-url: https://sandbox.monnify.com
+  api-key: test-api-key
+  secret-key: test-secret-key
+  contract-code: TEST_CONTRACT
+  webhook-secret: test-webhook-secret
+  environment: SANDBOX
+
+esusu:
+  jwt:
+    secret: esusu-sandbox-test-jwt-secret-do-not-use-in-live-0123456789abcdef
+    access-ttl-seconds: 900
+    refresh-ttl-seconds: 2592000
+    issuer: esusu-backend
+
+  crypto:
+    key: MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=   # 32-byte base64, sandbox default
+
+  webhook:
+    retry:
+      attempt-cap: 3
+      scheduler-interval: PT10S
+      backoffs:
+        - PT2S
+        - PT4S
+        - PT8S
+    monnify:
+      allowlist:
+        enabled: false
+        trust-private-ranges: true
+        allowed-cidrs: []
+
+  rate-limit:
+    enabled: true
+    webhook:
+      capacity: 10000
+      refill-period-seconds: 60
+    auth:
+      capacity: 10000
+      refill-period-seconds: 60
+    lockout:
+      failures-threshold: 100
+      window-seconds: 300
+      lockout-seconds: 60
+
+logging:
+  level:
+    com.esusu: INFO

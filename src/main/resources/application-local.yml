@@ -1,0 +1,45 @@
+# =============================================================================
+# LOCAL profile — for developer workstations running docker-compose.
+# Safe to commit: contains no secrets, only localhost defaults matching
+# the credentials in docker-compose.yml.
+# =============================================================================
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5490/esusu}
+    username: ${DB_USERNAME:esusu}
+    password: ${DB_PASSWORD:esusu}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+
+  jpa:
+    database-platform: org.hibernate.dialect.PostgreSQLDialect
+    show-sql: false
+
+# Phase 11: the crypto key is required for the User entity's BVN/NIN
+# converter — even in local (where the User entity still binds). Same
+# committed sandbox value; local dev is not a security context.
+esusu:
+  crypto:
+    key: ${ESUSU_CRYPTO_KEY:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=}
+  # Rate limiting is registered as a service bean, so it needs config
+  # even though the filters that use it are @Profile("sandbox","live")
+  # and don't run here.
+  rate-limit:
+    enabled: false
+    webhook:
+      capacity: 1000
+      refill-period-seconds: 60
+    auth:
+      capacity: 1000
+      refill-period-seconds: 60
+    lockout:
+      failures-threshold: 100
+      window-seconds: 300
+      lockout-seconds: 60
+
+logging:
+  level:
+    com.esusu: DEBUG
