@@ -1,7 +1,5 @@
 package com.esusu.backend.diagnostics;
 
-import io.swagger.v3.oas.annotations.Operation;
-import io.swagger.v3.oas.annotations.tags.Tag;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -32,12 +30,15 @@ import org.springframework.web.bind.annotation.RestController;
  * profile. If real SMS delivery is wired in a future phase (Termii,
  * Twilio, etc.), this endpoint stays sandbox-scoped as a fallback for
  * demo/testing.
+ *
+ * <p>Spring Security's {@code PUBLIC_PATHS} whitelist includes
+ * {@code /api/v1/diagnostics/otp/**} so this endpoint is reachable
+ * without a Bearer token — the caller hasn't authenticated yet at that
+ * point in the signup flow, so requiring auth would defeat the purpose.
  */
 @RestController
 @RequestMapping("/api/v1/diagnostics")
 @Profile("sandbox")
-@Tag(name = "Diagnostics (sandbox)",
-     description = "Development conveniences — SANDBOX profile only, never LIVE")
 public class OtpPeekController {
 
     private static final Logger log = LoggerFactory.getLogger(OtpPeekController.class);
@@ -48,11 +49,13 @@ public class OtpPeekController {
         this.redis = redis;
     }
 
+    /**
+     * Returns the current 6-digit OTP for {@code phone} from Redis, or
+     * 404 if no OTP is pending. The caller then either types the value
+     * into the OTP-entry screen or the frontend fills it in
+     * automatically.
+     */
     @GetMapping("/otp/{phone}")
-    @Operation(summary = "Peek at a phone's pending OTP (sandbox only)",
-               description = "Returns the current 6-digit OTP for the given phone number if one is pending in Redis. "
-                           + "Used by the frontend to auto-fill the OTP field during demos and by judges to complete "
-                           + "signup without needing SMS. Returns 404 if no OTP is pending.")
     public ResponseEntity<Map<String, String>> peek(@PathVariable String phone) {
         String otp = redis.opsForValue().get("otp:" + phone);
         if (otp == null) {

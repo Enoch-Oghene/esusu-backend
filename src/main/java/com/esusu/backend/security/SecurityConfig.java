@@ -24,37 +24,6 @@ import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWrite
 import org.springframework.security.web.header.writers.XXssProtectionHeaderWriter;
 import org.springframework.security.web.util.matcher.AnyRequestMatcher;
 
-/**
- * Root Spring Security configuration.
- *
- * <p><b>Phase 11.1 fixes on top of the initial Phase 11 build:</b>
- * <ul>
- *   <li>Rate-limit filters and the Monnify IP allowlist filter are now
- *       wired directly into Spring Security's filter chain via
- *       {@code .addFilterBefore(...)}, replacing the earlier reliance on
- *       {@code @Component + @Order} auto-registration. Spring Boot's
- *       filter auto-registration doesn't always honour {@code @Order}
- *       relative to {@code OncePerRequestFilter} beans, so the filters
- *       weren't reliably running before Spring Security in the previous
- *       shape. Injecting them here and adding them explicitly makes the
- *       chain deterministic. {@link ObjectProvider} lets them be
- *       optional (the local profile doesn't create them, and the app
- *       currently doesn't boot in local for unrelated reasons anyway).</li>
- *   <li>To prevent double-registration (once by the servlet container's
- *       auto-config, once here), each of the three filter beans is also
- *       exposed via a {@link FilterRegistrationBean} that sets
- *       {@code enabled=false} — that's the Spring Boot 3 canonical way
- *       to opt a bean OUT of automatic servlet registration when it
- *       will be added elsewhere.</li>
- *   <li>HSTS now uses {@link AnyRequestMatcher} so the header fires on
- *       every response, not only HTTPS ones. Behind a TLS-terminating
- *       load balancer the app sees HTTP requests, so restricting HSTS
- *       to HTTPS-only means the LB clients never receive the header.
- *       Overriding the matcher to "any request" makes HSTS work
- *       correctly in that topology and also lets the smoke test
- *       observe the header over plain HTTP.</li>
- * </ul>
- */
 @Configuration
 @EnableMethodSecurity
 @Profile("!test")
@@ -72,8 +41,10 @@ public class SecurityConfig {
             "/api/v1/auth/resend-otp",
             "/api/v1/auth/verify-device",
             "/api/v1/diagnostics/monnify-auth",
+            "/api/v1/diagnostics/otp/**",
             "/api/v1/webhooks/monnify",
             "/swagger-ui/**",
+            "/swagger-ui.html",
             "/v3/api-docs/**"
     };
 
