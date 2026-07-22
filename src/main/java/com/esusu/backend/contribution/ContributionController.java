@@ -33,7 +33,7 @@ public class ContributionController {
     }
 
     @PostMapping("/groups/{groupId}/contributions")
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<ContributionResponse> create(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID groupId,

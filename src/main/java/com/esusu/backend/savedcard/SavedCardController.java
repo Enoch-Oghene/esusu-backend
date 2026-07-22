@@ -36,7 +36,7 @@ public class SavedCardController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<SavedCardResponse> save(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @Valid @RequestBody CreateSavedCardRequest req) {

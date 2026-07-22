@@ -40,7 +40,7 @@ public class DirectDebitMandateController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<DirectDebitMandateResponse> create(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @Valid @RequestBody CreateMandateRequest req) {
@@ -74,7 +74,7 @@ public class DirectDebitMandateController {
     }
 
     @PostMapping("/{mandateId}/debit")
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public MandateDebitResponse debit(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID mandateId,
@@ -83,7 +83,7 @@ public class DirectDebitMandateController {
     }
 
     @PostMapping("/{mandateId}/cancel")
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public DirectDebitMandateResponse cancel(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID mandateId) {

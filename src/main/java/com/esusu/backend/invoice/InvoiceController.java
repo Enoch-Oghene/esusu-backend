@@ -49,7 +49,7 @@ public class InvoiceController {
     }
 
     @PostMapping("/groups/{groupId}/invoices")
-    @PreAuthorize("hasAuthority('KYC_TIER_2')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<InvoiceResponse> create(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID groupId,
@@ -84,7 +84,7 @@ public class InvoiceController {
     }
 
     @PostMapping("/invoices/{invoiceId}/cancel")
-    @PreAuthorize("hasAuthority('KYC_TIER_2')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public InvoiceResponse cancel(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID invoiceId) {

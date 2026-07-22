@@ -38,7 +38,7 @@ public class OfflinePayinController {
     }
 
     @PostMapping
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<OfflinePaymentTokenResponse> issue(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @Valid @RequestBody IssueOfflinePayinTokenRequest req) {
@@ -61,7 +61,7 @@ public class OfflinePayinController {
     }
 
     @PostMapping("/{tokenId}/cancel")
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public OfflinePaymentTokenResponse cancel(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID tokenId) {

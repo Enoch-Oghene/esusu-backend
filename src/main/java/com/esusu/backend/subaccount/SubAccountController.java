@@ -38,7 +38,7 @@ public class SubAccountController {
     // ---- Group-scoped ----
 
     @PostMapping("/groups/{groupId}/sub-accounts")
-    @PreAuthorize("hasAuthority('KYC_TIER_2')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<SubAccountResponse> createForGroup(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID groupId,
@@ -58,7 +58,7 @@ public class SubAccountController {
     // ---- User-scoped ----
 
     @PostMapping("/users/me/sub-accounts")
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<SubAccountResponse> createForMe(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @Valid @RequestBody CreateSubAccountRequest req) {
@@ -76,7 +76,7 @@ public class SubAccountController {
     // ---- Delete ----
 
     @DeleteMapping("/sub-accounts/{subAccountId}")
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<Void> delete(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID subAccountId) {

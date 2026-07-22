@@ -48,8 +48,10 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, Object>> onAccessDenied(AccessDeniedException e) {
         log.info("Access denied: {}", e.getMessage());
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                "error", "forbidden",
-                "message", "Insufficient permissions for this operation."
+                "error", "kyc_tier_required",
+                "message", "This action needs a higher KYC verification level. "
+                        + "Complete your KYC on the Profile page. "
+                        + "If you've already done so, log out and log back in to refresh your permissions."
         ));
     }
 
