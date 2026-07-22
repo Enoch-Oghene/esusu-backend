@@ -3,13 +3,14 @@ package com.esusu.backend.monnify;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
-import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.stereotype.Component;
 
 /**
@@ -26,11 +27,18 @@ import org.springframework.stereotype.Component;
  * </pre>
  *
  * <p><b>Sandbox testing:</b> Monnify's Direct Debit is provider-routed
- * (TeamApt for enabled banks, NIBSS otherwise). In dev, mandates can
- * only be created against a test VFD account for the payer, per the
- * Monnify VBaaS docs — real banks are live-only. Our
- * {@code LocalMonnifyDirectDebitClient} short-circuits this so the
- * flow is exerciseable end-to-end locally.
+ * (TeamApt for enabled banks, NIBSS otherwise). In sandbox, mandate
+ * creation only succeeds against a small set of whitelisted test
+ * accounts. Two combos confirmed working with the public hackathon
+ * contract:
+ * <ul>
+ *   <li>Account {@code 0000000000} at bank code {@code 057} (Zenith)</li>
+ *   <li>Account {@code 0707206840} at bank code {@code 044} (Access) —
+ *       the account used in Monnify's own docs sample response</li>
+ * </ul>
+ * Any other account NUBAN returns "Unable to validate customer account
+ * information." Our {@code LocalMonnifyDirectDebitClient} short-circuits
+ * this so the flow is exerciseable end-to-end locally too.
  *
  * <p>Profile-scoped to {@code sandbox} / {@code live}.
  */
@@ -46,8 +54,22 @@ public class MonnifyDirectDebitClient {
     private static final String PATH_DEBIT_STATUS = "/api/v1/direct-debit/mandate/debit-status";
     private static final String PATH_CANCEL       = "/api/v1/direct-debit/mandate/cancel-mandate/";
 
+    /**
+     * Monnify caps mandate duration at 365 days. 360 days gives a small
+     * safety buffer without leaving the year window; callers can renew
+     * before expiry for longer commitments.
+     */
+    private static final int MANDATE_MAX_DAYS = 360;
+
+    /**
+     * Monnify's mandate create endpoint rejects plain {@code yyyy-MM-dd}
+     * with "malformed syntax" — it wants an ISO datetime that includes
+     * the time-of-day component with seconds precision.
+     */
+    private static final DateTimeFormatter MANDATE_DATE_FMT =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
     private final MonnifyApiClient api;
-    @SuppressWarnings("unused")
     private final MonnifyProperties props;
 
     public MonnifyDirectDebitClient(MonnifyApiClient api, MonnifyProperties props) {
@@ -59,14 +81,22 @@ public class MonnifyDirectDebitClient {
      * Creates a new mandate. Response includes the authorization link the
      * customer needs to open to authorize the mandate with their bank.
      *
+     * <p><b>Note on mandateAmount:</b> Monnify Direct Debit mandates are
+     * "open" — the mandate itself does not carry a per-debit amount.
+     * Amount is supplied at debit time (see {@link #debit}). The
+     * parameter is retained on the signature for backward compatibility
+     * with the {@code DirectDebitMandateService} caller but is not sent
+     * on the wire; including it triggers a "malformed syntax" rejection
+     * from Monnify.
+     *
      * @param mandateReference      our idempotency anchor; retries return the original mandate
-     * @param mandateAmount         max debitable amount authorized on this mandate
+     * @param mandateAmount         retained for signature compatibility; NOT sent on the wire (see note above)
      * @param description           human-readable label ("Monthly Esusu contribution", …)
      * @param customerName          for the mandate notice
      * @param customerEmail         for the mandate notice
-     * @param customerPhone         Nigerian phone; Monnify wants E.164 without the leading +
-     * @param customerAccountNumber payer NUBAN
-     * @param customerAccountBankCode payer bank NIP code (e.g. "058" for GTB)
+     * @param customerPhone         Nigerian phone; both {@code 0…} and {@code 234…} formats are accepted
+     * @param customerAccountNumber payer NUBAN — sandbox requires a whitelisted test account
+     * @param customerAccountBankCode payer bank NIP code (e.g. "058" for GTB, "057" for Zenith)
      */
     public CreateMandateEnvelope create(String mandateReference,
                                         BigDecimal mandateAmount,
@@ -78,40 +108,39 @@ public class MonnifyDirectDebitClient {
                                         String customerAccountBankCode) {
         Map<String, Object> body = new HashMap<>();
         body.put("mandateReference", mandateReference);
-        body.put("mandateAmount", mandateAmount.setScale(2, RoundingMode.HALF_UP));
         body.put("mandateDescription", description == null ? "Esusu recurring contribution" : description);
         body.put("customerName", customerName);
         body.put("customerEmailAddress", customerEmail);
         body.put("customerPhoneNumber", customerPhone);
         body.put("customerAccountNumber", customerAccountNumber);
         body.put("customerAccountBankCode", customerAccountBankCode);
-        // Monnify requires contractCode on the mandate create payload — same
-        // contract that all other Monnify calls (Checkout, Reserved Account,
-        // Invoice) reference. Injected via MonnifyProperties.
+
+        // Required by Monnify — same contract used by Checkout, Reserved
+        // Account, Invoice etc. Injected via MonnifyProperties.
         body.put("contractCode", props.contractCode());
-        // Monnify requires customerAddress on the mandate create payload
-        // (rejects with responseCode 99 "customerAddress is required" otherwise).
-        // The field is informational — Monnify does not verify it against any
-        // registry, so a location placeholder is acceptable for sandbox and
-        // production alike. Frontend can collect a real address later and
-        // thread it through as a service-layer parameter.
+
+        // Required by Monnify (informational only — not verified against any
+        // registry, so a location placeholder is acceptable for both sandbox
+        // and production. Frontend can collect a real address later and
+        // thread it through as a service-layer parameter.)
         body.put("customerAddress", "Lagos, Nigeria");
-        // Monnify requires a mandateEndDate — the mandate expires and cannot
-        // be debited after this date. Format is yyyy-MM-dd. Two years from
-        // now covers all reasonable rotating-ajo cycle lengths; callers can
-        // supersede via mandate renewal before this expires.
-        // Monnify requires a mandate date range. mandateStartDate can be today
-        // (or a future date if the mandate is not yet effective). mandateEndDate
-        // is when the mandate expires. Two-year window covers all realistic
-        // rotating-ajo cycles; callers can supersede via renewal.
-        java.time.format.DateTimeFormatter dateFmt = java.time.format.DateTimeFormatter.ISO_LOCAL_DATE;
-        body.put("mandateStartDate", java.time.LocalDate.now().format(dateFmt));
-        body.put("mandateEndDate", java.time.LocalDate.now().plusYears(2).format(dateFmt));
-        // autoRenew is optional; keep false and let callers renew explicitly.
+
+        // Mandate date range — ISO datetime with seconds, capped at 360 days
+        // (Monnify's hard limit is 365; the buffer prevents rounding-related
+        // "duration exceeds the maximum" rejections at year boundaries).
+        LocalDateTime now = LocalDateTime.now();
+        body.put("mandateStartDate", now.format(MANDATE_DATE_FMT));
+        body.put("mandateEndDate",   now.plusDays(MANDATE_MAX_DAYS).format(MANDATE_DATE_FMT));
+
+        // autoRenew is optional; keep false and let callers renew explicitly
+        // before expiry rather than surprise-renewing without user consent.
         body.put("autoRenew", false);
 
-        log.info("Create mandate reference={} amount={} bank={}/{}",
-                mandateReference, mandateAmount, customerAccountBankCode, maskAccount(customerAccountNumber));
+        // NB: mandateAmount is intentionally NOT added to the body — see the
+        // Javadoc on the mandateAmount parameter above.
+
+        log.info("Create mandate reference={} bank={}/{}",
+                mandateReference, customerAccountBankCode, maskAccount(customerAccountNumber));
         return api.post(PATH_CREATE, body, CreateMandateEnvelope.class);
     }
 
