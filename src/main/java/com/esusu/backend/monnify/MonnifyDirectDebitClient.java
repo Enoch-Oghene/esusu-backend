@@ -100,9 +100,13 @@ public class MonnifyDirectDebitClient {
         // be debited after this date. Format is yyyy-MM-dd. Two years from
         // now covers all reasonable rotating-ajo cycle lengths; callers can
         // supersede via mandate renewal before this expires.
-        body.put("mandateEndDate",
-                java.time.LocalDate.now().plusYears(2)
-                        .format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE));
+        // Monnify requires a mandate date range. mandateStartDate can be today
+        // (or a future date if the mandate is not yet effective). mandateEndDate
+        // is when the mandate expires. Two-year window covers all realistic
+        // rotating-ajo cycles; callers can supersede via renewal.
+        java.time.format.DateTimeFormatter dateFmt = java.time.format.DateTimeFormatter.ISO_LOCAL_DATE;
+        body.put("mandateStartDate", java.time.LocalDate.now().format(dateFmt));
+        body.put("mandateEndDate", java.time.LocalDate.now().plusYears(2).format(dateFmt));
         // autoRenew is optional; keep false and let callers renew explicitly.
         body.put("autoRenew", false);
 
