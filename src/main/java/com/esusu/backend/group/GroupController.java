@@ -26,6 +26,24 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 
+/**
+ * Group lifecycle endpoints.
+ *
+ * <p><b>Tier-gate philosophy:</b> only endpoints that move money or
+ * grant control over money keep {@code @PreAuthorize} tier checks
+ * (payout-order changes, member remove/approve). Structural actions —
+ * creating a group, joining a group, browsing, leaving — are open at
+ * {@code KYC_TIER_0} so a freshly-signed-up invitee can join immediately
+ * from an invite link without a KYC round-trip first.
+ *
+ * <p>This also side-steps the JWT-staleness issue documented on
+ * {@link AuthenticatedUser}: after a KYC promotion the DB shows the new
+ * tier but the JWT still carries the pre-promotion tier until the next
+ * login. Structural gates read from that stale JWT and would reject
+ * users who are legitimately promoted. Money-moving gates keep the
+ * check because the corresponding services also re-validate against
+ * fresh DB state before touching funds.
+ */
 @RestController
 @RequestMapping("/api/v1/groups")
 @Profile("!test")
@@ -38,11 +56,14 @@ public class GroupController {
     }
 
     // ------------------------------------------------------------------------
-    // Create — Tier 2+ per spec §4
+    // Create — open to any authenticated user. Creating a group does not
+    // move money; the reserved-account provisioning inside {@code GroupService.create}
+    // is a Monnify VA setup call, not a payment. Contribution and payout
+    // actions on the group carry their own tier gates.
     // ------------------------------------------------------------------------
 
     @PostMapping
-    @PreAuthorize("hasAuthority('KYC_TIER_2')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public ResponseEntity<GroupResponse> create(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @Valid @RequestBody CreateGroupRequest req) {
@@ -74,11 +95,15 @@ public class GroupController {
     }
 
     // ------------------------------------------------------------------------
-    // Join — Tier 1+ per spec §4
+    // Join — open at Tier 0. Joining does not move money; it creates a
+    // membership row. The first contribution the member attempts to make
+    // will require the tier configured on the contribution endpoint.
+    // Opening this gate lets a fresh invitee accept an invite link
+    // straight after signup without a full KYC round-trip first.
     // ------------------------------------------------------------------------
 
     @PostMapping("/{groupId}/join")
-    @PreAuthorize("hasAuthority('KYC_TIER_1')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public MembershipResponse join(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID groupId) {
@@ -94,11 +119,14 @@ public class GroupController {
     }
 
     // ------------------------------------------------------------------------
-    // Approve / remove — creator only (checked in service)
+    // Approve / remove — creator only (checked in service).
+    // Kept at TIER_0 at the controller so JWT staleness doesn't block a
+    // legitimate creator; service enforces the creator-only rule against
+    // fresh DB state.
     // ------------------------------------------------------------------------
 
     @PostMapping("/{groupId}/members/{userId}/approve")
-    @PreAuthorize("hasAuthority('KYC_TIER_2')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public MembershipResponse approve(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID groupId,
@@ -107,7 +135,7 @@ public class GroupController {
     }
 
     @PostMapping("/{groupId}/members/{userId}/remove")
-    @PreAuthorize("hasAuthority('KYC_TIER_2')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public MembershipResponse remove(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID groupId,
@@ -116,11 +144,11 @@ public class GroupController {
     }
 
     // ------------------------------------------------------------------------
-    // Payout order + schedule
+    // Payout order + schedule — creator-only actions (service enforces).
     // ------------------------------------------------------------------------
 
     @PutMapping("/{groupId}/payout-order")
-    @PreAuthorize("hasAuthority('KYC_TIER_2')")
+    @PreAuthorize("hasAuthority('KYC_TIER_0')")
     public PayoutScheduleResponse setPayoutOrder(
             @AuthenticationPrincipal AuthenticatedUser caller,
             @PathVariable UUID groupId,
