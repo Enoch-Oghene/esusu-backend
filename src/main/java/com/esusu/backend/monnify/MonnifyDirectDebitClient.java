@@ -96,6 +96,13 @@ public class MonnifyDirectDebitClient {
         // production alike. Frontend can collect a real address later and
         // thread it through as a service-layer parameter.
         body.put("customerAddress", "Lagos, Nigeria");
+        // Monnify requires a mandateEndDate — the mandate expires and cannot
+        // be debited after this date. Format is yyyy-MM-dd. Two years from
+        // now covers all reasonable rotating-ajo cycle lengths; callers can
+        // supersede via mandate renewal before this expires.
+        body.put("mandateEndDate",
+                java.time.LocalDate.now().plusYears(2)
+                        .format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE));
         // autoRenew is optional; keep false and let callers renew explicitly.
         body.put("autoRenew", false);
 
