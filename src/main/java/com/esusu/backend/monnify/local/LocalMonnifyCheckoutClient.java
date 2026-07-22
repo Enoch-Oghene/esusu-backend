@@ -47,4 +47,30 @@ public class LocalMonnifyCheckoutClient extends MonnifyCheckoutClient {
                 );
         return new InitTransactionEnvelope(true, "success", "0", body);
     }
+
+    @Override
+    public ChargeCardTokenEnvelope chargeCardToken(String paymentReference,
+                                                   String cardToken,
+                                                   BigDecimal amount,
+                                                   String customerName,
+                                                   String customerEmail,
+                                                   String description) {
+        String txnRef = FAKE_TXN_PREFIX + "TOKEN-" + UUID.randomUUID();
+        BigDecimal safe = amount == null ? BigDecimal.ZERO : amount.setScale(2, RoundingMode.HALF_UP);
+        log.info("[LocalMonnifyStub] chargeCardToken paymentReference={} amount={} -> PAID",
+                paymentReference, amount);
+        ChargeCardTokenEnvelope.ChargeCardTokenBody body =
+                new ChargeCardTokenEnvelope.ChargeCardTokenBody(
+                        txnRef,
+                        paymentReference,
+                        safe,
+                        safe,
+                        safe,  // no fee locally
+                        java.time.OffsetDateTime.now().toString(),
+                        "PAID",
+                        description,
+                        "CARD"
+                );
+        return new ChargeCardTokenEnvelope(true, "success", "0", body);
+    }
 }

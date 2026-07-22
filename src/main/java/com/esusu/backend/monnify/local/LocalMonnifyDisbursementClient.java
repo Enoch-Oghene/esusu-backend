@@ -67,4 +67,47 @@ public class LocalMonnifyDisbursementClient extends MonnifyDisbursementClient {
         );
         return new PaycodeEnvelope(true, "success", "0", body);
     }
+
+    @Override
+    public BulkTransferEnvelope bulkTransfer(String batchReference,
+                                             String title,
+                                             String narration,
+                                             String sourceAccountNumber,
+                                             java.util.List<BulkItem> items,
+                                             String onValidationFailure,
+                                             int notificationInterval) {
+        // Fake totals so the caller has plausible numbers to render in the UI.
+        BigDecimal total = items.stream()
+                .map(BulkItem::amount)
+                .filter(java.util.Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add)
+                .setScale(2, RoundingMode.HALF_UP);
+        BulkTransferEnvelope.BulkTransferBody body = new BulkTransferEnvelope.BulkTransferBody(
+                batchReference,
+                total,
+                BigDecimal.ZERO,
+                "COMPLETED",
+                java.time.OffsetDateTime.now().toString(),
+                items.size(),
+                items.size(),
+                0
+        );
+        log.info("[LocalMonnifyStub] bulkTransfer batchReference={} items={} -> COMPLETED",
+                batchReference, items.size());
+        return new BulkTransferEnvelope(true, "success", "0", body);
+    }
+
+    @Override
+    public BulkTransferEnvelope bulkSummary(String batchReference) {
+        // Terminal state on requery — matches the initiate stub above.
+        BulkTransferEnvelope.BulkTransferBody body = new BulkTransferEnvelope.BulkTransferBody(
+                batchReference,
+                BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                "COMPLETED",
+                java.time.OffsetDateTime.now().toString(),
+                0, 0, 0
+        );
+        return new BulkTransferEnvelope(true, "success", "0", body);
+    }
 }

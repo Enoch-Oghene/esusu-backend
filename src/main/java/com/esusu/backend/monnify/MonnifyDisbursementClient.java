@@ -39,6 +39,9 @@ public class MonnifyDisbursementClient {
 
     private static final String PATH_SINGLE_TRANSFER = "/api/v2/disbursements/single";
     private static final String PATH_PAYCODE_CREATE  = "/api/v1/disbursements/single/paycode";
+    private static final String PATH_BULK_TRANSFER   = "/api/v2/disbursements/batch";
+    /** Batch-level summary (aggregate). Docs URL: /api/v2/disbursements/bulk/summary?reference= */
+    private static final String PATH_BULK_SUMMARY    = "/api/v2/disbursements/bulk/summary";
 
     private final MonnifyApiClient api;
     private final MonnifyProperties props;
@@ -109,6 +112,65 @@ public class MonnifyDisbursementClient {
         return api.post(PATH_PAYCODE_CREATE, body, PaycodeEnvelope.class);
     }
 
+    /**
+     * Fires N transfers in a single call. Batch is atomic on Monnify's
+     * side to the extent controlled by {@code onValidationFailure}: with
+     * {@code "CONTINUE"}, per-item validation failures are skipped and
+     * the rest proceed; with {@code "BREAK"}, the whole batch aborts on
+     * the first failure. We default callers to {@code "CONTINUE"}
+     * because ajo bulk payouts don't want one bad row to strand the
+     * whole month's distribution.
+     *
+     * @param batchReference   our idempotency anchor for the whole batch
+     * @param title            display title on Monnify's dashboard
+     * @param narration        batch-wide narration; individual items can override
+     * @param sourceAccountNumber merchant disbursement wallet
+     * @param items            per-recipient rows (each is one wire on Monnify's side)
+     * @param onValidationFailure "CONTINUE" or "BREAK"
+     * @param notificationInterval percent granularity for progress webhooks (e.g. 25 = every 25%)
+     */
+    public BulkTransferEnvelope bulkTransfer(String batchReference,
+                                             String title,
+                                             String narration,
+                                             String sourceAccountNumber,
+                                             java.util.List<BulkItem> items,
+                                             String onValidationFailure,
+                                             int notificationInterval) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("title", truncate(title, 100));
+        body.put("batchReference", batchReference);
+        body.put("narration", truncate(narration, 100));
+        body.put("sourceAccountNumber", sourceAccountNumber);
+        body.put("onValidationFailure",
+                (onValidationFailure == null || onValidationFailure.isBlank())
+                        ? "CONTINUE" : onValidationFailure);
+        body.put("notificationInterval", notificationInterval <= 0 ? 25 : notificationInterval);
+
+        java.util.List<Map<String, Object>> tx = new java.util.ArrayList<>(items.size());
+        for (BulkItem it : items) {
+            Map<String, Object> row = new HashMap<>();
+            row.put("amount", it.amount().setScale(2, RoundingMode.HALF_UP));
+            row.put("reference", it.reference());
+            row.put("narration", truncate(it.narration(), 100));
+            row.put("destinationBankCode", it.destinationBankCode());
+            row.put("destinationAccountNumber", it.destinationAccountNumber());
+            row.put("currency", "NGN");
+            tx.add(row);
+        }
+        body.put("transactionList", tx);
+
+        log.info("Bulk Transfer request batchReference={} items={} sourceAcct={}",
+                batchReference, items.size(), sourceAccountNumber);
+        return api.post(PATH_BULK_TRANSFER, body, BulkTransferEnvelope.class);
+    }
+
+    /** Aggregate summary for a bulk batch — status + totals. */
+    public BulkTransferEnvelope bulkSummary(String batchReference) {
+        String uri = PATH_BULK_SUMMARY + "?reference=" + batchReference;
+        log.info("Bulk Transfer summary batchReference={}", batchReference);
+        return api.get(uri, BulkTransferEnvelope.class);
+    }
+
     private static String truncate(String s, int max) {
         if (s == null) return "";
         return s.length() > max ? s.substring(0, max) : s;
@@ -143,6 +205,35 @@ public class MonnifyDisbursementClient {
                                   BigDecimal amount,
                                   String status,
                                   String beneficiary) {
+        }
+    }
+
+    /**
+     * One row of a bulk transfer. Kept as a record here so the service
+     * layer can build the list without touching the JSON key names.
+     */
+    public record BulkItem(BigDecimal amount,
+                           String reference,
+                           String narration,
+                           String destinationBankCode,
+                           String destinationAccountNumber) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record BulkTransferEnvelope(boolean requestSuccessful,
+                                       String responseMessage,
+                                       String responseCode,
+                                       BulkTransferBody responseBody) {
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        public record BulkTransferBody(String batchReference,
+                                       BigDecimal totalAmount,
+                                       BigDecimal totalFee,
+                                       /** PENDING / IN_PROGRESS / COMPLETED / FAILED / PENDING_AUTHORIZATION */
+                                       String batchStatus,
+                                       String dateCreated,
+                                       Integer totalTxns,
+                                       Integer successfulTxns,
+                                       Integer failedTxns) {
         }
     }
 }

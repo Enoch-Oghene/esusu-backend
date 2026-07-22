@@ -10,8 +10,13 @@ import com.esusu.backend.group.GroupStatus;
 import com.esusu.backend.group.MembershipStatus;
 import com.esusu.backend.ledger.LedgerService;
 import com.esusu.backend.ledger.LedgerSourceType;
+import com.esusu.backend.mandate.DirectDebitMandateService;
+import com.esusu.backend.mandate.MandateOperationException;
+import com.esusu.backend.mandate.dto.MandateDebitResponse;
 import com.esusu.backend.monnify.MonnifyApiException;
 import com.esusu.backend.monnify.MonnifyCheckoutClient;
+import com.esusu.backend.savedcard.SavedCardOperationException;
+import com.esusu.backend.savedcard.SavedCardService;
 import com.esusu.backend.notification.NotificationRequestedEvent;
 import com.esusu.backend.notification.NotificationType;
 import com.esusu.backend.security.AuthenticatedUser;
@@ -51,6 +56,8 @@ public class ContributionService {
     private final WalletService walletService;
     private final LedgerService ledgerService;
     private final TrustScoreService trustScoreService;
+    private final DirectDebitMandateService mandateService;
+    private final SavedCardService savedCardService;
     private final ApplicationEventPublisher events;
 
     public ContributionService(ContributionRepository contributions,
@@ -61,6 +68,8 @@ public class ContributionService {
                                WalletService walletService,
                                LedgerService ledgerService,
                                TrustScoreService trustScoreService,
+                               DirectDebitMandateService mandateService,
+                               SavedCardService savedCardService,
                                ApplicationEventPublisher events) {
         this.contributions = contributions;
         this.groups = groups;
@@ -70,6 +79,8 @@ public class ContributionService {
         this.walletService = walletService;
         this.ledgerService = ledgerService;
         this.trustScoreService = trustScoreService;
+        this.mandateService = mandateService;
+        this.savedCardService = savedCardService;
         this.events = events;
     }
 
@@ -162,6 +173,76 @@ public class ContributionService {
         // RESERVED_ACCOUNT: no upfront Monnify call. Payer transfers to their
         // group's reserved account; a webhook (Phase 9) or the sandbox
         // diagnostic marks this row PAID once the transfer lands.
+
+        // DIRECT_DEBIT: pull the funds via the payer's ACTIVATED mandate.
+        // A successful debit lands here synchronously, so we can transition
+        // to PAID immediately (via markPaid — which credits the group wallet
+        // and writes the CONTRIBUTION ledger CREDIT). If Monnify's debit
+        // response is PENDING (rare) we leave the contribution PENDING and
+        // a follow-up requery / webhook resolves it. On FAILED we throw so
+        // the whole @Transactional unwinds and the caller sees the reason.
+        if (req.paymentMethod() == PaymentMethod.DIRECT_DEBIT) {
+            try {
+                MandateDebitResponse debit = mandateService.debitForContribution(
+                        u, c.getId(), g.getContributionAmount(), g.getName()
+                );
+                if (debit.monnifyTxnRef() != null) {
+                    c.setMonnifyTransactionReference(debit.monnifyTxnRef());
+                    contributions.save(c);
+                }
+                if (debit.status() == com.esusu.backend.mandate.MandateDebitStatus.SUCCESS) {
+                    // markPaid handles the wallet credit + ledger + trust event + notification
+                    // atomically. Nested @Transactional propagates the outer transaction.
+                    markPaid(c.getId());
+                } else if (debit.status() == com.esusu.backend.mandate.MandateDebitStatus.FAILED) {
+                    c.setStatus(ContributionStatus.FAILED);
+                    c.setFailureReason(debit.failureReason() == null
+                            ? "Mandate debit failed"
+                            : debit.failureReason().length() > 255
+                                    ? debit.failureReason().substring(0, 255)
+                                    : debit.failureReason());
+                    contributions.save(c);
+                    throw new ContributionOperationException(
+                            "Direct debit failed: " + c.getFailureReason());
+                }
+                // else PENDING → leave the row PENDING; a requery will resolve.
+            } catch (MandateOperationException e) {
+                log.warn("Direct debit failed for contribution {}: {}", c.getId(), e.getMessage());
+                throw new ContributionOperationException(e.getMessage());
+            }
+        }
+
+        // CARD_TOKEN: charge the payer's saved (tokenized) card via
+        // Monnify's charge-card-token endpoint. Synchronous — a
+        // successful response lands us here with the money already
+        // captured, so we transition to PAID immediately via markPaid
+        // (which credits group wallet + writes CONTRIBUTION ledger CREDIT
+        // + fires trust event + notification). If Monnify challenges
+        // (rare: card issuer requiring OTP even on a saved token) we
+        // surface the specific message so the frontend can prompt the
+        // member to fall back to full CHECKOUT.
+        if (req.paymentMethod() == PaymentMethod.CARD_TOKEN) {
+            try {
+                var result = savedCardService.chargeForContribution(
+                        u, req.savedCardId(), c.getId(), g.getContributionAmount(), g.getName()
+                );
+                if (result.monnifyTransactionReference() != null) {
+                    c.setMonnifyTransactionReference(result.monnifyTransactionReference());
+                    contributions.save(c);
+                }
+                // Monnify's charge-card-token returns PAID synchronously
+                // on the happy path — mark the row PAID via the standard flow.
+                markPaid(c.getId());
+            } catch (SavedCardOperationException e) {
+                log.warn("Card token charge failed for contribution {}: {}", c.getId(), e.getMessage());
+                c.setStatus(ContributionStatus.FAILED);
+                c.setFailureReason(e.getMessage() != null && e.getMessage().length() > 255
+                        ? e.getMessage().substring(0, 255)
+                        : e.getMessage());
+                contributions.save(c);
+                throw new ContributionOperationException(e.getMessage());
+            }
+        }
 
         log.info("Contribution created id={} groupId={} userId={} method={} amount={}",
                 c.getId(), groupId, caller.userId(), req.paymentMethod(), g.getContributionAmount());

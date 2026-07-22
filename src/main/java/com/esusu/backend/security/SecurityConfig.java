@@ -43,6 +43,15 @@ public class SecurityConfig {
             "/api/v1/diagnostics/monnify-auth",
             "/api/v1/diagnostics/otp/**",
             "/api/v1/webhooks/monnify",
+            // Payment Links (P4) — payer opens `/pay/{slug}` without an
+            // Esusu account. The controller does its own strict validation.
+            "/api/v1/pay/**",
+            // Payer Verification (P8) — Monnify calls this synchronously
+            // from a Moniepoint agent terminal to identify a cash payer.
+            // Controller validates HMAC signature and Monnify-shaped payload;
+            // 401s here would trigger Monnify retries so the endpoint
+            // always returns 200 with a Monnify response code.
+            "/api/v1/monnify/payer-verification/**",
             "/swagger-ui/**",
             "/swagger-ui.html",
             "/v3/api-docs/**"

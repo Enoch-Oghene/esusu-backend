@@ -1,0 +1,1951 @@
+{
+  "info": {
+    "name": "Esusu API (Monnify API Conf Hackathon 2026)",
+    "description": "Complete API collection for the Esusu digital ajo / group-savings platform.\n\n**Base URL**: pick an environment (Local, AWS, or Vercel proxy) \u2014 see the collection's environment variables.\n\n**Auth flow** \u2014 run requests in order the first time:\n1. `Auth \u203a Signup` \u2192 creates a user, dispatches OTP\n2. `Auth \u203a Peek OTP (sandbox only)` \u2192 returns the code from Redis (sandbox-only endpoint \u2014 never available in live)\n3. `Auth \u203a Verify OTP` \u2192 auto-saves `accessToken` + `refreshToken` to env\n4. From then on, every request auto-attaches `Authorization: Bearer {{accessToken}}`\n\nMost create endpoints also auto-save their entity's ID into env vars (`groupId`, `contributionId`, `loanId`, etc.) so follow-up requests can reference them.\n\nBuilt for the Monnify API Conf Hackathon 2026. See the repo for full docs: https://github.com/Enoch-Oghene/esusu-backend",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "_postman_id": "esusu-hackathon-2026-monnify"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "https://my-esusuuu.vercel.app",
+      "type": "string"
+    },
+    {
+      "key": "phone",
+      "value": "+2348077665544",
+      "type": "string"
+    },
+    {
+      "key": "password",
+      "value": "Demo1234!",
+      "type": "string"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "userId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "groupId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "contributionId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "payoutId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "loanId",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "item": [
+    {
+      "name": "Health",
+      "item": [
+        {
+          "name": "Actuator health",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/actuator/health"
+          }
+        },
+        {
+          "name": "DB health (deep \u2014 includes migration status)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/health/db"
+          }
+        },
+        {
+          "name": "Monnify auth (verifies real sandbox connectivity)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/diagnostics/monnify-auth"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "1. Signup",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Signup returns 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('OTP was dispatched', () => pm.expect(body.otpSent).to.be.true);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{phone}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/signup"
+          }
+        },
+        {
+          "name": "2. Peek OTP (sandbox only)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('OTP retrieved', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "if (body.otp) {",
+                  "  pm.collectionVariables.set('otp', body.otp);",
+                  "  console.log('OTP saved to {{otp}}: ' + body.otp);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/diagnostics/otp/{{phone}}",
+            "description": "Sandbox-only endpoint that returns the 6-digit OTP for the given phone. Never enabled in live \u2014 where real SMS delivery replaces this. This is the mechanism judges use to complete signup without needing SMS."
+          }
+        },
+        {
+          "name": "3. Verify OTP",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('OTP verified \u2014 tokens issued', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "pm.collectionVariables.set('refreshToken', body.refreshToken);",
+                  "pm.collectionVariables.set('userId', body.user.id);",
+                  "console.log('Tokens saved. User ID: ' + body.user.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{phone}}\",\n  \"otp\": \"{{otp}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/verify-otp"
+          }
+        },
+        {
+          "name": "Login (existing user)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "  pm.collectionVariables.set('refreshToken', body.refreshToken);",
+                  "  pm.collectionVariables.set('userId', body.user.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{phone}}\",\n  \"password\": \"{{password}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Refresh (rotates tokens)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('accessToken', body.accessToken);",
+                  "  pm.collectionVariables.set('refreshToken', body.refreshToken);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/refresh"
+          }
+        },
+        {
+          "name": "Resend OTP",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"phone\": \"{{phone}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/resend-otp"
+          }
+        },
+        {
+          "name": "Logout (invalidates current refresh token)",
+          "request": {
+            "auth": {
+              "type": "noauth"
+            },
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/logout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "User & Profile",
+      "item": [
+        {
+          "name": "Get me",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Diagnostics (sandbox only)",
+      "description": "Development conveniences. Only reachable under the `sandbox` Spring profile \u2014 every endpoint here returns 404 under `live`. Used to shortcut real KYC / role bumps / webhook waits during demo.",
+      "item": [
+        {
+          "name": "Promote self to ADMIN",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Role bumped to ADMIN', () => pm.response.to.have.status(200));",
+                  "console.log('Log out and log in again to get an ADMIN-scoped JWT.');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/diagnostics/promote-admin",
+            "description": "After calling this, log out and log back in to get a fresh JWT that carries the new role in its claims \u2014 JWTs snapshot role at issue time."
+          }
+        },
+        {
+          "name": "Set KYC tier",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Tier bumped', () => pm.response.to.have.status(200));",
+                  "console.log('Log out and log in again to pick up the new tier in the JWT.');"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tier\": \"TIER_2\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/diagnostics/set-kyc-tier"
+          }
+        },
+        {
+          "name": "Mark contribution PAID (bypasses webhook)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/diagnostics/contributions/{{contributionId}}/mark-paid",
+            "description": "Forces a contribution to PAID without waiting for a real Monnify webhook. Useful when the EC2 instance's public URL can't receive Monnify's outbound calls (typical for a demo behind a proxy)."
+          }
+        },
+        {
+          "name": "Mark payout COMPLETED",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/diagnostics/payouts/{{payoutId}}/mark-completed"
+          }
+        },
+        {
+          "name": "Mark loan DISBURSED",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/diagnostics/loans/{{loanId}}/mark-disbursed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Groups",
+      "item": [
+        {
+          "name": "Create group",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('groupId', body.id);",
+                  "  console.log('Group created: ' + body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Hackathon Demo Group\",\n  \"type\": \"ROTATING\",\n  \"contributionAmount\": \"5000.00\",\n  \"frequency\": \"MONTHLY\",\n  \"cycleStartDate\": \"2026-08-01\",\n  \"visibility\": \"PRIVATE\",\n  \"minTrustScore\": 0\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups",
+            "description": "Requires KYC_TIER_2. Use the sandbox tier-bump diagnostic first if you signed up fresh."
+          }
+        },
+        {
+          "name": "Browse public groups",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/groups?page=0&size=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "groups"
+              ],
+              "query": [
+                {
+                  "key": "page",
+                  "value": "0"
+                },
+                {
+                  "key": "size",
+                  "value": "20"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get group by ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}"
+          }
+        },
+        {
+          "name": "Join group",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/join"
+          }
+        },
+        {
+          "name": "Get payout schedule",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/payout-schedule"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Contributions",
+      "item": [
+        {
+          "name": "Create contribution (triggers Monnify Checkout)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('contributionId', body.id);",
+                  "  console.log('Contribution: ' + body.id);",
+                  "  console.log('Checkout URL: ' + body.checkoutUrl);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"5000.00\",\n  \"paymentMethod\": \"CHECKOUT\",\n  \"dueDate\": \"2026-08-01\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/contributions",
+            "description": "Requires KYC_TIER_1 + active membership. Returns a Monnify sandbox checkout URL \u2014 open it in a browser and pay with test card 4111 1111 1111 1111 (any future expiry, CVV 123, OTP 123456)."
+          }
+        },
+        {
+          "name": "List group contributions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/contributions?page=0&size=20"
+          }
+        },
+        {
+          "name": "Get contribution by ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/contributions/{{contributionId}}"
+          }
+        },
+        {
+          "name": "My contributions",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/contributions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payouts",
+      "item": [
+        {
+          "name": "Generate payout schedule",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200) {",
+                  "  const body = pm.response.json();",
+                  "  if (Array.isArray(body) && body.length > 0) {",
+                  "    pm.collectionVariables.set('payoutId', body[0].id);",
+                  "    console.log('First payout: ' + body[0].id);",
+                  "  }",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/payouts/generate",
+            "description": "Creates SCHEDULED payouts based on group.payoutOrder and cycleStartDate. Method (SINGLE_TRANSFER vs PAYCODE) chosen automatically based on recipient's linked bank account."
+          }
+        },
+        {
+          "name": "List group payouts",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/payouts"
+          }
+        },
+        {
+          "name": "Execute payout",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"transactionPin\": \"1234\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/payouts/{{payoutId}}/execute",
+            "description": "Triggers Monnify Single Transfer or Paycode. Requires KYC_TIER_2 + verified transaction PIN (enrol first via `Transaction PIN \u203a Enrol`)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Loans",
+      "item": [
+        {
+          "name": "Request loan",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.response.code === 200 || pm.response.code === 201) {",
+                  "  const body = pm.response.json();",
+                  "  pm.collectionVariables.set('loanId', body.id);",
+                  "  console.log('Loan requested: ' + body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": \"5000.00\",\n  \"termMonths\": 3,\n  \"purpose\": \"school-fees\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/loans"
+          }
+        },
+        {
+          "name": "Get loan by ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/loans/{{loanId}}"
+          }
+        },
+        {
+          "name": "My loans",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/loans"
+          }
+        },
+        {
+          "name": "Approve loan (admin/creator only)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/loans/{{loanId}}/approve"
+          }
+        },
+        {
+          "name": "Disburse loan (creates Direct Debit mandate)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"transactionPin\": \"1234\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/loans/{{loanId}}/disburse"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Wallet & Ledger",
+      "item": [
+        {
+          "name": "My wallet",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/wallet"
+          }
+        },
+        {
+          "name": "Group wallet",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/wallet"
+          }
+        },
+        {
+          "name": "Group ledger (append-only)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/ledger"
+          }
+        },
+        {
+          "name": "My ledger",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/ledger"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Reserved Accounts",
+      "item": [
+        {
+          "name": "Provision group reserved account",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/reserved-account",
+            "description": "Idempotent \u2014 safe to call multiple times. Returns the existing Monnify NUBAN if already provisioned."
+          }
+        },
+        {
+          "name": "Get group reserved account",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/reserved-account"
+          }
+        }
+      ]
+    },
+    {
+      "name": "KYC (Monnify Verification)",
+      "item": [
+        {
+          "name": "Name Enquiry",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"accountNumber\": \"0234567890\",\n  \"bankCode\": \"058\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/kyc/name-enquiry",
+            "description": "Free \u2014 validates account number + bank code against Monnify's registry, returns the account holder name."
+          }
+        },
+        {
+          "name": "BVN Verify",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"bvn\": \"22123456789\",\n  \"accountNumber\": \"0234567890\",\n  \"bankCode\": \"058\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/kyc/bvn-verify",
+            "description": "\u20a610 per successful call. On match, bumps caller to TIER_1."
+          }
+        },
+        {
+          "name": "NIN Verify",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"nin\": \"12345678901\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/kyc/nin-verify",
+            "description": "\u20a660 per successful call. On match, bumps caller to TIER_3."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Notifications",
+      "item": [
+        {
+          "name": "List notifications",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/notifications?page=0&size=20"
+          }
+        },
+        {
+          "name": "Mark all read",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/users/me/notifications/mark-all-read"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Trust Score",
+      "item": [
+        {
+          "name": "Get trust score",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/trust-score?events=true"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Transaction PIN",
+      "item": [
+        {
+          "name": "Enrol PIN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pin\": \"1234\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/users/me/pin"
+          }
+        },
+        {
+          "name": "PIN status",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/pin/status"
+          }
+        },
+        {
+          "name": "Change PIN",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"currentPin\": \"1234\",\n  \"newPin\": \"5678\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/users/me/pin/change"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bills Payment (Monnify VAS)",
+      "description": "Cheat Sheet \u00a75 \u2014 Value Added Services. Wizard flow: categories \u2192 billers \u2192 products \u2192 validate \u2192 vend. Two funding sources: PERSONAL_WALLET (TIER_1) or GROUP_WALLET (TIER_2, creator-only).",
+      "item": [
+        {
+          "name": "1. List biller categories",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/bills/categories"
+          }
+        },
+        {
+          "name": "2. List billers (filter by category)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bills/billers?categoryCode=ELECTRICITY",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bills",
+                "billers"
+              ],
+              "query": [
+                {
+                  "key": "categoryCode",
+                  "value": "ELECTRICITY"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "3. List products for a biller",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bills/products?billerCode=IKEDC",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bills",
+                "products"
+              ],
+              "query": [
+                {
+                  "key": "billerCode",
+                  "value": "IKEDC"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "4a. Validate \u2014 personal wallet",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "// Capture the newly created bill id for the follow-up vend call.",
+                  "const body = pm.response.json();",
+                  "if (body && body.id) {",
+                  "  pm.collectionVariables.set('lastBillId', body.id);",
+                  "  console.log('Captured lastBillId =', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billerType\": \"ELECTRICITY\",\n  \"billerCode\": \"IKEDC\",\n  \"productCode\": \"IKEDC-PREPAID\",\n  \"customerReference\": \"04122023031\",\n  \"amount\": 5000,\n  \"paymentSource\": \"PERSONAL_WALLET\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/bills/validate"
+          }
+        },
+        {
+          "name": "4b. Validate \u2014 group wallet (creator only)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.id) pm.collectionVariables.set('lastBillId', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"billerType\": \"AIRTIME\",\n  \"billerCode\": \"MTN\",\n  \"productCode\": \"MTN-AIRTIME\",\n  \"customerReference\": \"08012345678\",\n  \"amount\": 500,\n  \"paymentSource\": \"GROUP_WALLET\",\n  \"groupId\": \"{{groupId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/bills/validate"
+          }
+        },
+        {
+          "name": "5. Vend (uses {{lastBillId}} from step 4)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/bills/{{lastBillId}}/vend"
+          }
+        },
+        {
+          "name": "6. Requery (only if vend returned IN_PROGRESS)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/bills/{{lastBillId}}/requery"
+          }
+        },
+        {
+          "name": "Get one bill",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/bills/{{lastBillId}}"
+          }
+        },
+        {
+          "name": "My bills",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/bills"
+          }
+        },
+        {
+          "name": "Group bills (creator only)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/bills"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Direct Debit Mandates",
+      "description": "Cheat Sheet \u00a71 (Recurring). Ajo story: members grant a mandate against their bank; group contributions with paymentMethod=DIRECT_DEBIT auto-pull on due date. Lifecycle: PENDING_AUTHORIZATION \u2192 (customer clicks link) \u2192 PENDING_ACTIVATION \u2192 ACTIVATED \u2192 debits.",
+      "item": [
+        {
+          "name": "1. Create mandate",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.id) {",
+                  "  pm.collectionVariables.set('lastMandateId', body.id);",
+                  "  console.log('Captured lastMandateId =', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"payerAccountNumber\": \"0123456789\",\n  \"payerAccountBankCode\": \"058\",\n  \"mandateAmount\": 50000,\n  \"description\": \"Monthly Esusu contribution\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/mandates"
+          }
+        },
+        {
+          "name": "2. Refresh status (after user clicks auth link)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/mandates/{{lastMandateId}}/refresh"
+          }
+        },
+        {
+          "name": "3. Debit an activated mandate",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"narration\": \"Test debit from Postman\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/mandates/{{lastMandateId}}/debit"
+          }
+        },
+        {
+          "name": "4. Cancel mandate",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/mandates/{{lastMandateId}}/cancel"
+          }
+        },
+        {
+          "name": "List my mandates",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/mandates"
+          }
+        },
+        {
+          "name": "Get one mandate",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/mandates/{{lastMandateId}}"
+          }
+        },
+        {
+          "name": "Contribute via direct debit (ContributionService integration)",
+          "description": "After a mandate is ACTIVATED, this triggers a synchronous debit through the mandate and marks the contribution PAID on SUCCESS.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentMethod\": \"DIRECT_DEBIT\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/contributions"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invoices",
+      "description": "Cheat Sheet \u00a71 (One-Time). Ajo story: group admin sends an ad-hoc contribution request to a specific member. Recipient pays via Monnify checkout or the dedicated virtual account.",
+      "item": [
+        {
+          "name": "1. Create invoice (admin sends to a member)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.id) {",
+                  "  pm.collectionVariables.set('lastInvoiceId', body.id);",
+                  "  console.log('Captured lastInvoiceId =', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipientUserId\": \"{{recipientUserId}}\",\n  \"amount\": 5000,\n  \"expiryDate\": \"2026-12-31T23:59:59Z\",\n  \"description\": \"Ad-hoc contribution request\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/invoices"
+          }
+        },
+        {
+          "name": "List invoices in a group (creator only)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/invoices"
+          }
+        },
+        {
+          "name": "My invoices (received)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/users/me/invoices"
+          }
+        },
+        {
+          "name": "Get one invoice",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/invoices/{{lastInvoiceId}}"
+          }
+        },
+        {
+          "name": "Cancel invoice",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/invoices/{{lastInvoiceId}}/cancel"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Payment Links",
+      "description": "Cheat Sheet \u00a71 (One-Time). Ajo story: admin creates a shareable pay-link; anyone with the URL can pay into the group via Monnify Checkout \u2014 no Esusu account needed. Implemented as a domain feature on top of the standard Checkout API (Monnify has no create-link API).",
+      "item": [
+        {
+          "name": "1. Create pay-link (admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.id) {",
+                  "  pm.collectionVariables.set('lastPaymentLinkId', body.id);",
+                  "  pm.collectionVariables.set('lastPaymentLinkSlug', body.publicSlug);",
+                  "  console.log('Captured lastPaymentLinkId =', body.id);",
+                  "  console.log('Captured lastPaymentLinkSlug =', body.publicSlug);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 5000,\n  \"description\": \"Test pay-link\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/payment-links"
+          }
+        },
+        {
+          "name": "List pay-links in a group (admin)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/payment-links"
+          }
+        },
+        {
+          "name": "Public: get pay-link info (no auth)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/pay/{{lastPaymentLinkSlug}}"
+          }
+        },
+        {
+          "name": "Public: initiate checkout (no auth)",
+          "description": "Returns { checkoutUrl } \u2014 the payer's browser is then redirected to Monnify.",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerName\": \"John Doe\",\n  \"customerEmail\": \"john@example.com\",\n  \"amount\": 5000\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/pay/{{lastPaymentLinkSlug}}/checkout"
+          }
+        },
+        {
+          "name": "Deactivate pay-link (admin)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/payment-links/{{lastPaymentLinkId}}/deactivate"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Refunds",
+      "description": "Cheat Sheet \u00a77. Ajo story: admin reverses a paid contribution \u2014 Monnify sends money back to payer, group wallet debited.",
+      "item": [
+        {
+          "name": "1. Initiate refund",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.id) {",
+                  "  pm.collectionVariables.set('lastRefundId', body.id);",
+                  "  console.log('Captured lastRefundId =', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"contributionId\": \"{{contributionId}}\",\n  \"reason\": \"Duplicate payment\",\n  \"customerNote\": \"Sorry\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/refunds"
+          }
+        },
+        {
+          "name": "Refresh refund status",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/refunds/{{lastRefundId}}/refresh"
+          }
+        },
+        {
+          "name": "List refunds in a group",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/refunds"
+          }
+        },
+        {
+          "name": "Get one refund",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/refunds/{{lastRefundId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Bulk Payouts (Bulk Transfer)",
+      "description": "Cheat Sheet \u00a76 (Disbursements \u2014 Bulk). Ajo story: distribute the group pot to many recipients in a single call. Extends the existing MonnifyDisbursementClient \u2014 no new client.",
+      "item": [
+        {
+          "name": "1. Initiate bulk payout",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const body = pm.response.json();",
+                  "if (body && body.id) {",
+                  "  pm.collectionVariables.set('lastBulkPayoutId', body.id);",
+                  "  console.log('Captured lastBulkPayoutId =', body.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"July 2026 distribution\",\n  \"narration\": \"Monthly ajo payout\",\n  \"items\": [\n    {\n      \"amount\": 5000,\n      \"destinationAccountNumber\": \"0111946768\",\n      \"destinationBankCode\": \"058\",\n      \"narration\": \"For Ada\"\n    },\n    {\n      \"amount\": 5000,\n      \"destinationAccountNumber\": \"0123456789\",\n      \"destinationBankCode\": \"058\",\n      \"narration\": \"For Tunde\"\n    }\n  ]\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/bulk-payouts"
+          }
+        },
+        {
+          "name": "Refresh batch status",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/bulk-payouts/{{lastBulkPayoutId}}/refresh"
+          }
+        },
+        {
+          "name": "List bulk payouts in a group",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/groups/{{groupId}}/bulk-payouts"
+          }
+        },
+        {
+          "name": "Get one bulk payout (with items)",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/bulk-payouts/{{lastBulkPayoutId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Saved Cards (P6 Card Tokenization)",
+      "description": "One-tap card payments via Monnify's Charge Card Token endpoint. Requires PCI-DSS certification on live; sandbox needs activation via integrations@monnify.com. Local profile stub bypasses.",
+      "item": [
+        {
+          "name": "1. Save a card",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/saved-cards",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "saved-cards"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"monnifyCardToken\": \"MNFY_6A9DAD234B3E4E3C965B8F1D7BA8E0DE\",\n  \"last4\": \"2293\",\n  \"cardType\": \"MasterCard\",\n  \"bankName\": \"Access Bank\",\n  \"holderName\": \"Damilare Ogunnaike\",\n  \"expMonth\": \"08\",\n  \"expYear\": \"27\",\n  \"setAsDefault\": true\n}"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const r = pm.response.json();",
+                  "if (r && r.id) { pm.collectionVariables.set('lastCardId', r.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. List my saved cards",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/saved-cards",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "saved-cards"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3. Set default card",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/saved-cards/{{lastCardId}}/set-default",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "saved-cards",
+                "{{lastCardId}}",
+                "set-default"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "4. Pay contribution with saved card (default)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/groups/{{lastGroupId}}/contributions",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "groups",
+                "{{lastGroupId}}",
+                "contributions"
+              ]
+            },
+            "description": "Uses caller's default card. Add savedCardId to force a specific card.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"paymentMethod\": \"CARD_TOKEN\"\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "5. Delete saved card",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/saved-cards/{{lastCardId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "saved-cards",
+                "{{lastCardId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Sub-Accounts (P7 Transaction Splitting)",
+      "description": "Register beneficiary accounts for incomeSplitConfig routing. Requires merchant activation via integrations@monnify.com. Local profile stub bypasses.",
+      "item": [
+        {
+          "name": "1. Register group sub-account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/groups/{{lastGroupId}}/sub-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "groups",
+                "{{lastGroupId}}",
+                "sub-accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"Platform fee account\",\n  \"bankCode\": \"058\",\n  \"accountNumber\": \"0068687503\",\n  \"email\": \"platform@esusu.test\",\n  \"defaultSplitPercentage\": 2.5\n}"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const r = pm.response.json();",
+                  "if (r && r.id) { pm.collectionVariables.set('lastSubAccountId', r.id); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. List group sub-accounts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/groups/{{lastGroupId}}/sub-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "groups",
+                "{{lastGroupId}}",
+                "sub-accounts"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3. Register personal sub-account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/me/sub-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "me",
+                "sub-accounts"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"label\": \"My family account\",\n  \"bankCode\": \"044\",\n  \"accountNumber\": \"0111946768\",\n  \"email\": \"me@esusu.test\",\n  \"defaultSplitPercentage\": null\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "4. List my personal sub-accounts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/me/sub-accounts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "me",
+                "sub-accounts"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "5. Delete sub-account",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/sub-accounts/{{lastSubAccountId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "sub-accounts",
+                "{{lastSubAccountId}}"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Offline Pay-ins (P8 Payer Verification)",
+      "description": "Cash payments at Moniepoint agents. Offline Products configured on Monnify dashboard (not API). Requires ESUSU_MONNIFY_OFFLINE_PRODUCT_CODE env var + activation via integrations@monnify.com.",
+      "item": [
+        {
+          "name": "1. Issue cash-payment token (group-scoped, fixed amount)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/offline-payin/tokens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offline-payin",
+                "tokens"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"groupId\": \"{{lastGroupId}}\",\n  \"amount\": 5000,\n  \"description\": \"Family ajo monthly\",\n  \"reusable\": false\n}"
+            }
+          },
+          "response": [],
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const r = pm.response.json();",
+                  "if (r && r.id) { pm.collectionVariables.set('lastOfflineTokenId', r.id); pm.collectionVariables.set('lastRecipientId', r.paymentRecipientId); pm.collectionVariables.set('lastOfflineProductCode', r.monnifyProductCode); }"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Issue reusable variable-amount token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/offline-payin/tokens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offline-payin",
+                "tokens"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"description\": \"Variable top-up\",\n  \"reusable\": true\n}"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3. List my tokens",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/offline-payin/tokens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offline-payin",
+                "tokens"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "4. Get one token",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/offline-payin/tokens/{{lastOfflineTokenId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offline-payin",
+                "tokens",
+                "{{lastOfflineTokenId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "5. Cancel token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{authToken}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/offline-payin/tokens/{{lastOfflineTokenId}}/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "offline-payin",
+                "tokens",
+                "{{lastOfflineTokenId}}",
+                "cancel"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "6. [PUBLIC] Simulate Monnify Payer Verification callback",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "monnify-signature",
+                "value": "<compute HMAC-SHA512 of body with your webhook secret>",
+                "description": "Real Monnify sends this. For local testing use WebhookSignatureVerifier.computeHexHmac."
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/monnify/payer-verification",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "monnify",
+                "payer-verification"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"productCode\": \"{{lastOfflineProductCode}}\",\n  \"paymentRecipientId\": \"{{lastRecipientId}}\"\n}"
+            },
+            "description": "Simulates the callback Monnify makes from a Moniepoint agent terminal. Bad/missing signature still returns HTTP 200 (with responseCode 01) \u2014 never 4xx, or Monnify retries aggressively. Successful lookup returns responseCode 00 with paymentRecipientDescription + amount (if Fixed)."
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

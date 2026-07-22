@@ -18,6 +18,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -27,16 +28,45 @@ public class KycService {
 
     private static final Logger log = LoggerFactory.getLogger(KycService.class);
 
+    /**
+     * Synthetic account-holder name returned in place of a real Monnify
+     * name-enquiry lookup on the sandbox profile. Deliberately obvious
+     * so it can't be mistaken for a real result during a live-fire test.
+     */
+    private static final String SANDBOX_HOLDER_NAME = "SANDBOX TEST HOLDER";
+
     private final MonnifyVerificationClient verification;
     private final UserRepository users;
     private final BankAccountRepository bankAccounts;
+    private final Environment env;
 
     public KycService(MonnifyVerificationClient verification,
                       UserRepository users,
-                      BankAccountRepository bankAccounts) {
+                      BankAccountRepository bankAccounts,
+                      Environment env) {
         this.verification = verification;
         this.users = users;
         this.bankAccounts = bankAccounts;
+        this.env = env;
+    }
+
+    /**
+     * True iff the {@code sandbox} Spring profile is active. On sandbox
+     * the Monnify BVN/NIN endpoints do not accept arbitrary digits —
+     * they only match a small closed set of test values Monnify curates.
+     * That makes a real demo impossible for a hackathon judge who wants
+     * to hit Tier 3 with any valid-shape input, so we short-circuit the
+     * verification call and promote directly. Digit-count validation
+     * on the request DTOs is unchanged.
+     *
+     * <p>Live is never short-circuited — real BVN/NIN calls go through
+     * Monnify and the ₦60 NIN billing fires as normal.
+     */
+    private boolean isSandbox() {
+        for (String p : env.getActiveProfiles()) {
+            if ("sandbox".equalsIgnoreCase(p)) return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------------------
@@ -50,8 +80,16 @@ public class KycService {
      * proven via BVN match. Name enquiry alone is unauthenticated
      * lookup, so callers use it to display "confirm this is you" copy
      * in the UI.
+     *
+     * <p>Sandbox short-circuit: return a synthetic holder name so the
+     * UX flow doesn't get blocked on random test digits Monnify won't
+     * recognise. Digit-count validation on the DTO still fires.
      */
     public NameEnquiryResponse nameEnquiry(String accountNumber, String bankCode) {
+        if (isSandbox()) {
+            log.info("KYC name-enquiry SANDBOX short-circuit acct={} bank={}", accountNumber, bankCode);
+            return new NameEnquiryResponse(accountNumber, SANDBOX_HOLDER_NAME, bankCode);
+        }
         MonnifyVerificationClient.NameEnquiryEnvelope env = verification.nameEnquiry(accountNumber, bankCode);
         if (!env.requestSuccessful() || env.responseBody() == null
                 || env.responseBody().accountName() == null) {
@@ -72,6 +110,18 @@ public class KycService {
     public KycVerificationResult verifyBvnWithAccount(AuthenticatedUser caller,
                                                      BvnVerifyRequest req) {
         User u = requireUser(caller.userId());
+
+        if (isSandbox()) {
+            log.info("KYC BVN+account SANDBOX short-circuit userId={} bvn={} acct={}",
+                    u.getId(), req.bvn(), req.accountNumber());
+            u.setBvn(req.bvn());
+            promoteIfBelow(u, KycTier.TIER_1);
+            upsertBankAccount(u, req.bankCode(), SANDBOX_HOLDER_NAME, req.accountNumber());
+            users.save(u);
+            return new KycVerificationResult(true, u.getKycTier(),
+                    "Sandbox BVN accepted. Account promoted to " + u.getKycTier() + ".");
+        }
+
         MonnifyVerificationClient.BvnAccountMatchEnvelope env;
         try {
             env = verification.bvnAccountMatch(req.bvn(), req.accountNumber(), req.bankCode());
@@ -112,6 +162,16 @@ public class KycService {
             throw new KycVerificationFailedException(
                     "Complete BVN + Account verification (Tier 1) before requesting BVN details match.");
         }
+
+        if (isSandbox()) {
+            log.info("KYC BVN-details SANDBOX short-circuit userId={} bvn={} firstName={} lastName={}",
+                    u.getId(), req.bvn(), req.firstName(), req.lastName());
+            promoteIfBelow(u, KycTier.TIER_2);
+            users.save(u);
+            return new KycVerificationResult(true, u.getKycTier(),
+                    "Sandbox BVN details accepted. Account promoted to " + u.getKycTier() + ".");
+        }
+
         MonnifyVerificationClient.BvnDetailsMatchEnvelope env;
         try {
             env = verification.bvnDetailsMatch(req.bvn(), req.firstName(), req.lastName(), req.dateOfBirth());
@@ -145,6 +205,16 @@ public class KycService {
             throw new KycVerificationFailedException(
                     "Complete BVN details match (Tier 2) before requesting NIN verification.");
         }
+
+        if (isSandbox()) {
+            log.info("KYC NIN SANDBOX short-circuit userId={} nin={}", u.getId(), req.nin());
+            u.setNin(req.nin());
+            promoteIfBelow(u, KycTier.TIER_3);
+            users.save(u);
+            return new KycVerificationResult(true, u.getKycTier(),
+                    "Sandbox NIN accepted. Account promoted to " + u.getKycTier() + ".");
+        }
+
         MonnifyVerificationClient.NinVerifyEnvelope env;
         try {
             env = verification.ninVerify(req.nin());

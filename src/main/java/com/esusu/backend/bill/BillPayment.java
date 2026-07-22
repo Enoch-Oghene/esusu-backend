@@ -1,6 +1,7 @@
 package com.esusu.backend.bill;
 
 import com.esusu.backend.common.BaseEntity;
+import com.esusu.backend.group.Group;
 import com.esusu.backend.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
@@ -22,6 +23,19 @@ public class BillPayment extends BaseEntity {
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "user_id", nullable = false)
     private User user;
+
+    /**
+     * Only populated when {@link #paymentSource} == {@code GROUP_WALLET}
+     * (V19 CHECK constraint enforces the coupling). For personal-wallet
+     * bills this is null.
+     */
+    @ManyToOne(fetch = FetchType.LAZY, optional = true)
+    @JoinColumn(name = "group_id")
+    private Group group;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "payment_source", nullable = false, length = 16)
+    private BillPaymentSource paymentSource = BillPaymentSource.PERSONAL_WALLET;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "biller_type", nullable = false, length = 16)
@@ -54,6 +68,25 @@ public class BillPayment extends BaseEntity {
     @Column(name = "monnify_reference", length = 255)
     private String monnifyReference;
 
+    /**
+     * Our merchant-supplied idempotency key on Monnify's {@code vend}
+     * endpoint. Unique (partial) index on the column so a retry with
+     * the same vend reference is safe. Populated by
+     * {@code BillPaymentService.vend()}.
+     */
+    @Column(name = "vend_reference", length = 64)
+    private String vendReference;
+
+    /**
+     * The Monnify-issued validation reference from the {@code validate-customer}
+     * response. Only populated when the product's {@code vendInstruction.requireValidationRef}
+     * is {@code true} — for those products the value MUST be echoed back
+     * on the {@code vend} call. For OPEN-price products (e.g. airtime),
+     * this stays null and is omitted from the vend request.
+     */
+    @Column(name = "validation_reference", length = 128)
+    private String validationReference;
+
     /** Token or voucher returned by the biller (for prepaid electricity, airtime, etc.). */
     @Column(name = "delivery_token", length = 255)
     private String deliveryToken;
@@ -73,6 +106,12 @@ public class BillPayment extends BaseEntity {
 
     public User getUser() { return user; }
     public void setUser(User user) { this.user = user; }
+
+    public Group getGroup() { return group; }
+    public void setGroup(Group group) { this.group = group; }
+
+    public BillPaymentSource getPaymentSource() { return paymentSource; }
+    public void setPaymentSource(BillPaymentSource paymentSource) { this.paymentSource = paymentSource; }
 
     public BillerType getBillerType() { return billerType; }
     public void setBillerType(BillerType billerType) { this.billerType = billerType; }
@@ -97,6 +136,12 @@ public class BillPayment extends BaseEntity {
 
     public String getMonnifyReference() { return monnifyReference; }
     public void setMonnifyReference(String monnifyReference) { this.monnifyReference = monnifyReference; }
+
+    public String getVendReference() { return vendReference; }
+    public void setVendReference(String vendReference) { this.vendReference = vendReference; }
+
+    public String getValidationReference() { return validationReference; }
+    public void setValidationReference(String validationReference) { this.validationReference = validationReference; }
 
     public String getDeliveryToken() { return deliveryToken; }
     public void setDeliveryToken(String deliveryToken) { this.deliveryToken = deliveryToken; }

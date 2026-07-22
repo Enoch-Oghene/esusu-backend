@@ -53,13 +53,22 @@ public class SuccessfulTransactionHandler implements WebhookEventHandler {
     private final ContributionRepository contributions;
     private final ContributionService contributionService;
     private final EsusuMetrics metrics;
+    /**
+     * Optional — {@code null} in the {@code test} profile where the
+     * offline-payin package's service isn't wired. Non-null in every
+     * runtime profile.
+     */
+    private final com.esusu.backend.offlinepayin.OfflinePayinService offlinePayinService;
 
     public SuccessfulTransactionHandler(ContributionRepository contributions,
                                         ContributionService contributionService,
-                                        EsusuMetrics metrics) {
+                                        EsusuMetrics metrics,
+                                        @org.springframework.beans.factory.annotation.Autowired(required = false)
+                                        com.esusu.backend.offlinepayin.OfflinePayinService offlinePayinService) {
         this.contributions = contributions;
         this.contributionService = contributionService;
         this.metrics = metrics;
+        this.offlinePayinService = offlinePayinService;
     }
 
     @Override
@@ -88,6 +97,54 @@ public class SuccessfulTransactionHandler implements WebhookEventHandler {
     private void handleInternal(WebhookEvent event, JsonNode eventData) {
         String paymentReference = textOrNull(eventData, "paymentReference");
         String transactionReference = textOrNull(eventData, "transactionReference");
+
+        // OFFLINE_PAYMENT_AGENT branch (P8). When a Moniepoint agent
+        // finishes collecting cash from a payer we vetted via the
+        // Payer Verification callback, Monnify sends a
+        // SUCCESSFUL_TRANSACTION event with product.type ==
+        // "OFFLINE_PAYMENT_AGENT" and paymentMethod == "CASH". We look
+        // up the token by (productCode, paymentRecipientId) — which
+        // come from the event's product block (Monnify puts the
+        // product code in product.reference for offline products) —
+        // and flip it CONSUMED. Downstream group wallet credit for
+        // offline payments is a next-session enhancement.
+        JsonNode product = eventData.get("product");
+        if (product != null && product.hasNonNull("type")
+                && "OFFLINE_PAYMENT_AGENT".equalsIgnoreCase(product.get("type").asText())
+                && offlinePayinService != null) {
+            String productCode = product.hasNonNull("reference") ? product.get("reference").asText() : null;
+            // The recipient id is echoed on offlineProductInformation on
+            // real payloads; some sandbox variants put it under
+            // paymentSourceInformation. Try both.
+            String recipientId = null;
+            JsonNode offlineInfo = eventData.get("offlineProductInformation");
+            if (offlineInfo != null && offlineInfo.hasNonNull("paymentRecipientId")) {
+                recipientId = offlineInfo.get("paymentRecipientId").asText();
+            }
+            if (recipientId == null) {
+                JsonNode source = eventData.get("paymentSourceInformation");
+                if (source != null && source.hasNonNull("paymentRecipientId")) {
+                    recipientId = source.get("paymentRecipientId").asText();
+                }
+            }
+            if (productCode != null && recipientId != null) {
+                var consumed = offlinePayinService.markConsumedByAgent(
+                        productCode, recipientId, transactionReference);
+                if (consumed.isPresent()) {
+                    log.info("Offline agent payment consumed token {} for txn {}",
+                            consumed.get().getId(), transactionReference);
+                } else {
+                    log.warn("Offline agent payment for unknown token productCode={} recipient={} txn={}",
+                            productCode, recipientId, transactionReference);
+                }
+            } else {
+                log.warn("OFFLINE_PAYMENT_AGENT event missing productCode/recipientId; txn={}",
+                        transactionReference);
+            }
+            // Don't fall through to the contribution lookup — offline
+            // payments don't have a pre-existing Contribution row.
+            return;
+        }
 
         // Prefer paymentReference — that's OUR reference, we know its shape.
         // Fall back to transactionReference — Monnify's own id, useful for

@@ -1,6 +1,6 @@
 # Esusu Backend
 
-**Production-grade Java 21 / Spring Boot backend for a digital ajo / group-savings platform for the Nigerian market — implementing every feature category from Monnify's official Hackathon Feature Cheat Sheet.**
+**Production-grade Java 21 / Spring Boot backend for a digital ajo / group-savings platform for the Nigerian market — integrating Monnify's Hackathon Feature Cheat Sheet APIs into real user flows, one category at a time.**
 
 Built for the [Monnify API Conf Hackathon 2026](https://monnify.com).
 
@@ -28,36 +28,67 @@ The [Esusu frontend](https://github.com/Enoch-Oghene/esusu-frontend) is a respon
 
 ## Monnify integration coverage
 
-Esusu implements **every feature category** from Monnify's official Hackathon Feature Cheat Sheet:
+Esusu progressively integrates the feature categories from Monnify's official Hackathon Feature Cheat Sheet. Every shipped surface is embedded in a real ajo user flow — no playground pages.
+
+**Status legend:** ✅ shipped & wired into a real ajo flow · 🚧 planned
 
 ### 1. Payment Collection
-- **Checkout API** — hosted payment widget for one-off contributions
-- **Customer Reserved Accounts** — permanent NUBAN per user and per group for direct bank-transfer contributions
-- **Dynamic & Static Invoices** — trackable ad-hoc contribution requests with expiry
-- **Card Tokenization** — one-tap repeat contributions
-- **Direct Debit Mandates** — auto-collect on due dates, also used for loan repayments
-- **Offline Pay-ins (Moniepoint Agents)** — cash contributions at any POS, with the mandatory Payer Verification endpoint wired per Monnify's Pro-Tip #2
+| API | Status | Ajo flow it powers |
+|---|---|---|
+| Checkout API | ✅ | Hosted payment widget for one-off contributions |
+| Customer Reserved Accounts | ✅ | Permanent NUBAN per user / group for bank-transfer contributions |
+| Bills Payment API | ✅ | Group pays a member's utility (electricity / airtime / data / cable) from the group wallet as a rotation benefit — or a member pays their own bill from personal wallet |
+| Direct Debit Mandates | ✅ | Members grant a mandate against their linked bank at signup; monthly contributions auto-pull on the due date via `paymentMethod: DIRECT_DEBIT`. Same mechanism will drive loan repayments |
+| Dynamic & Static Invoices | ✅ | Group admin sends an ad-hoc contribution request (custom amount, expiry ≤ 180 days) to a specific member; recipient pays via Monnify checkout or the invoice's dedicated virtual account |
+| Payment Links | ✅ * | Shareable pay-link (WhatsApp / SMS) — anyone with the URL can pay into a group via Monnify Checkout without an Esusu account |
+| Card Tokenization | ✅ | After first CHECKOUT payment, member saves the returned card token; subsequent contributions pay in one tap via `paymentMethod: CARD_TOKEN` — no re-entering card details |
+| Offline Pay-ins (Moniepoint Agents) | ✅ | Cash-only members generate a payment token, walk into any Moniepoint agent — our Payer Verification callback identifies them; Monnify webhooks the completed CASH payment |
+
+<sub>* Monnify's documented Payment Links product is dashboard-only — no create-link API is published. Esusu implements pay-links as an in-house domain feature layered on Monnify's Checkout (Init Transaction) API, which is the same primitive Monnify's own dashboard Payment Links uses. See P4 section in `HANDOFF-v4.md`.</sub>
+
+### 7. Refunds
+| API | Status | Ajo flow it powers |
+|---|---|---|
+| Refund API | ✅ | Group admin reverses a paid contribution — Monnify sends funds back to the payer's original account (or an admin-specified destination); group wallet is debited and a REFUND ledger entry is written |
+
+### 6. Disbursements — Bulk
+| API | Status | Ajo flow it powers |
+|---|---|---|
+| Bulk Transfer | ✅ | Group admin distributes the group pot to many recipients in a single call — one Monnify batch instead of N single transfers; item-level failures don't strand the successful ones (Monnify's `onValidationFailure: CONTINUE`) |
 
 ### 2. Payouts & Disbursements
-- **Single Transfers** — individual rotating payouts to banked recipients
-- **Bulk Transfers** — split payouts across multiple recipients in one atomic call
-- **Paycode API** — 10-digit cash pickup codes for unbanked recipients
+| API | Status | Ajo flow it powers |
+|---|---|---|
+| Single Transfers | ✅ | Individual rotating payouts to banked recipients |
+| Paycode API | ✅ | 10-digit cash pickup codes for unbanked recipients |
+| Bulk Transfers | ✅ | See §6 above — same primitive, cross-referenced by the Cheat Sheet |
 
 ### 3. Advanced Settlement Tools
-- **Transaction Splitting / SubAccount** — platform fee auto-deducted at contribution time, so members always see exactly what they'll receive
-- **Refunds API** — early-exit and group-cancel refunds
+| API | Status | Ajo flow it powers |
+|---|---|---|
+| Refunds API | ✅ | See §7 — same feature, cross-referenced by the Cheat Sheet |
+| Transaction Splitting / SubAccount | ✅ | Group creator registers destination sub-accounts (bank account + optional default split %); future group payments can carry an `incomeSplitConfig` to route portions automatically. Members can also register personal sub-accounts as payout targets. Sub-account activation on the merchant is a one-email Monnify support request per the docs |
 
 ### 4. Identity & Verification
-- **Verification APIs** — BVN, NIN, Name Enquiry — powering KYC tier gating
+| API | Status | Ajo flow it powers |
+|---|---|---|
+| Verification APIs (KYC Match) | ✅ | BVN / NIN / Name Enquiry powering the KYC tier gating |
 
 ### 5. Value Added Services
-- **Bills Payment API** — airtime, data, electricity, cable from group wallet, with mandatory pre-payment validation
+_See Bills Payment above (§1)._
 
-### Plus the supporting surface
-- **Auth API** — Bearer token acquisition with Redis-cached lifecycle
-- **Wallets API** — segregated group balances at the provider level
-- **Settlement API** — track when collected funds actually settle
-- **Get Banks API** — cached bank list, every code validated on transfer
+### Supporting surface (always on)
+- **Auth API** — Bearer-token acquisition, Redis-cached with 401 refresh-and-retry
+- **Verify Transaction** — post-payment status checks, also used by the sandbox reconciliation smoke test
+- **Get Banks** — cached bank list, every bank code validated before disbursement
+
+### Coverage summary
+**15 of 15 Cheat Sheet API categories integrated** — Auth, Checkout, Reserved Accounts, Single Transfer, Paycode, Verify Transaction, Verification APIs, Bills Payment, Direct Debit Mandates, Invoice API, Payment Links*, Refunds, Bulk Transfer, **Card Tokenization**, **Transaction Splitting / SubAccount**, and **Offline Pay-ins with Payer Verification**. Every one is wired into a concrete ajo user flow; nothing is a playground page.
+
+<sub>* Payment Links has no create-link API from Monnify — implemented as a domain feature on top of the Checkout API. See P4 section of `HANDOFF-v4.md` for the design rationale.</sub>
+
+<sub>Sub-Accounts, Card Tokenization, and Offline Pay-ins each require merchant-side activation from Monnify (email `integrations@monnify.com`). All three ship with local-profile stubs so the demo flow runs end-to-end without waiting on activation.</sub>
+
 - **Webhooks** — HMAC-signed, IP-whitelisted, persisted before processing, idempotent, with dead-letter queue for failures (per Pro-Tip #1: webhook-first, not polling)
 
 ---
@@ -180,7 +211,7 @@ src/main/java/com/esusu/backend/
 ├── kyc/                    # BVN, NIN, Name Enquiry
 ├── ledger/                 # append-only money ledger
 ├── loan/                   # savings-backed micro-loans + trust-score gating
-├── monnify/                # 7 Monnify HTTP clients + local no-op stubs
+├── monnify/                # 11 Monnify HTTP clients + local no-op stubs
 ├── notification/           # in-app, push, SMS, email fanout
 ├── observability/          # Micrometer counters
 ├── payout/                 # single/bulk/paycode disbursements

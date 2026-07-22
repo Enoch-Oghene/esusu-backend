@@ -39,6 +39,7 @@ public class MonnifyCheckoutClient {
 
     /** Monnify Init Transaction endpoint (Merchant Payments — as of Jan 2026 docs). */
     private static final String PATH_INIT_TRANSACTION = "/api/v1/merchant/transactions/init-transaction";
+    private static final String PATH_CHARGE_TOKEN      = "/api/v1/merchant/cards/charge-card-token";
 
     private final MonnifyApiClient api;
     private final MonnifyProperties props;
@@ -88,6 +89,53 @@ public class MonnifyCheckoutClient {
         return api.post(PATH_INIT_TRANSACTION, body, InitTransactionEnvelope.class);
     }
 
+    /**
+     * Charges a previously-saved card token. First-tap payments still go
+     * via {@link #initTransaction} — the checkout returns a {@code cardToken}
+     * in its {@code cardDetails} block, which the caller persists (see
+     * {@code SavedCard} in the domain layer). Subsequent one-tap payments
+     * against the same card use this method.
+     *
+     * <p><b>Sandbox caveat:</b> Monnify requires PCI-DSS certification
+     * before enabling this endpoint on live merchants; sandbox usage
+     * needs an explicit activation email to {@code integrations@monnify.com}.
+     * The {@code local} profile stub simulates SUCCESS so the demo flow
+     * runs without waiting on activation.
+     *
+     * @param paymentReference our idempotency anchor
+     * @param cardToken        Monnify token (looks like {@code MNFY_XXXX...})
+     * @param amount           NGN, rescaled to 2dp
+     * @param customerName     shown on the receipt
+     * @param customerEmail    receipt target
+     * @param description      shown as the payment description
+     */
+    public ChargeCardTokenEnvelope chargeCardToken(String paymentReference,
+                                                   String cardToken,
+                                                   BigDecimal amount,
+                                                   String customerName,
+                                                   String customerEmail,
+                                                   String description) {
+        Map<String, Object> body = new HashMap<>();
+        body.put("cardToken", cardToken);
+        body.put("amount", amount.setScale(2, RoundingMode.HALF_UP));
+        body.put("customerName", customerName);
+        body.put("customerEmail", customerEmail);
+        body.put("paymentReference", paymentReference);
+        body.put("paymentDescription", description);
+        body.put("currencyCode", "NGN");
+        body.put("contractCode", props.contractCode());
+        body.put("apiKey", props.apiKey());
+
+        log.info("Charge Card Token request paymentReference={} amount={} tokenTail={}",
+                paymentReference, amount, tail(cardToken));
+        return api.post(PATH_CHARGE_TOKEN, body, ChargeCardTokenEnvelope.class);
+    }
+
+    private static String tail(String s) {
+        if (s == null || s.length() < 4) return "****";
+        return "****" + s.substring(s.length() - 4);
+    }
+
     // -------------------------------------------------------------------------
     // Response envelope
     // -------------------------------------------------------------------------
@@ -104,6 +152,26 @@ public class MonnifyCheckoutClient {
                                           BigDecimal amount,
                                           String checkoutUrl,
                                           String merchantName) {
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record ChargeCardTokenEnvelope(boolean requestSuccessful,
+                                          String responseMessage,
+                                          String responseCode,
+                                          ChargeCardTokenBody responseBody) {
+
+        @JsonIgnoreProperties(ignoreUnknown = true)
+        public record ChargeCardTokenBody(String transactionReference,
+                                          String paymentReference,
+                                          BigDecimal amountPaid,
+                                          BigDecimal totalPayable,
+                                          BigDecimal settlementAmount,
+                                          String paidOn,
+                                          /** PAID / FAILED / OTP_AUTHORIZATION_REQUIRED */
+                                          String paymentStatus,
+                                          String paymentDescription,
+                                          String paymentMethod) {
         }
     }
 }
