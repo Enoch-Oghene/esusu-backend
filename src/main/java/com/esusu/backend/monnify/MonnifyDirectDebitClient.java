@@ -85,6 +85,10 @@ public class MonnifyDirectDebitClient {
         body.put("customerPhoneNumber", customerPhone);
         body.put("customerAccountNumber", customerAccountNumber);
         body.put("customerAccountBankCode", customerAccountBankCode);
+        // Monnify requires contractCode on the mandate create payload — same
+        // contract that all other Monnify calls (Checkout, Reserved Account,
+        // Invoice) reference. Injected via MonnifyProperties.
+        body.put("contractCode", props.contractCode());
         // Monnify requires customerAddress on the mandate create payload
         // (rejects with responseCode 99 "customerAddress is required" otherwise).
         // The field is informational — Monnify does not verify it against any
