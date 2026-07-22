@@ -85,6 +85,13 @@ public class MonnifyDirectDebitClient {
         body.put("customerPhoneNumber", customerPhone);
         body.put("customerAccountNumber", customerAccountNumber);
         body.put("customerAccountBankCode", customerAccountBankCode);
+        // Monnify requires customerAddress on the mandate create payload
+        // (rejects with responseCode 99 "customerAddress is required" otherwise).
+        // The field is informational — Monnify does not verify it against any
+        // registry, so a location placeholder is acceptable for sandbox and
+        // production alike. Frontend can collect a real address later and
+        // thread it through as a service-layer parameter.
+        body.put("customerAddress", "Lagos, Nigeria");
         // autoRenew is optional; keep false and let callers renew explicitly.
         body.put("autoRenew", false);
 
